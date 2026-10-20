@@ -16,8 +16,9 @@ export async function startTranscribeJob(meetingId: string, audioKey: string, co
       ...(fmt ? { MediaFormat: fmt } : {}),
       OutputBucketName: config.bucket,
       OutputKey: keys.transcribeOut(meetingId),
+      // auto: 구간별 다국어 식별(한·영 혼용 회의). 그 외: 단일 언어 고정
       ...(lang === "auto"
-        ? { IdentifyLanguage: true, LanguageOptions: ["ko-KR", "en-US"] as LanguageCode[] }
+        ? { IdentifyMultipleLanguages: true, LanguageOptions: ["ko-KR", "en-US"] as LanguageCode[] }
         : { LanguageCode: lang as LanguageCode }),
       Settings: { ShowSpeakerLabels: true, MaxSpeakerLabels: config.transcribe.maxSpeakers },
     }),
