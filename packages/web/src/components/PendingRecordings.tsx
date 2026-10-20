@@ -3,9 +3,11 @@ import { api, uploadToS3 } from "../lib/api";
 import { recordings, recordingFilename, type RecordingSession } from "../lib/recordings";
 import { TIMESLICE_MS } from "../lib/useRecorder";
 import { fmtBytes, fmtClock, fmtDateTime } from "../lib/time";
+import { liveSegmentsText } from "../lib/liveTranscribe";
+import { downloadText } from "../lib/export";
 
 const MIN_BYTES = 2048;
-type Row = RecordingSession & { bytes: number };
+type Row = RecordingSession & { bytes: number; liveCount: number };
 
 /** 브라우저에만 저장된(업로드되지 않은) 녹음 목록 */
 export function PendingRecordings({ reloadKey, activeSessionId, onCreated }: {
@@ -25,7 +27,7 @@ export function PendingRecordings({ reloadKey, activeSessionId, onCreated }: {
         if (s.sessionId === activeSessionId) continue;
         const bytes = await recordings.bytes(s.sessionId);
         if (bytes < MIN_BYTES) { await recordings.remove(s.sessionId); continue; }
-        out.push({ ...s, bytes });
+        out.push({ ...s, bytes, liveCount: (await recordings.live(s.sessionId)).length });
       }
       setRows(out); setError(null);
     } catch { setError("이 브라우저의 녹음 저장소를 읽지 못했습니다. 서버에 저장된 회의는 정상입니다."); }
@@ -54,6 +56,10 @@ export function PendingRecordings({ reloadKey, activeSessionId, onCreated }: {
     const a = document.createElement("a"); a.href = url; a.download = recordingFilename(r); a.click();
     URL.revokeObjectURL(url);
   }
+  async function downloadLive(r: Row) {
+    const segs = await recordings.live(r.sessionId);
+    downloadText(recordingFilename(r).replace(/\.\w+$/, "-실시간전사.txt"), liveSegmentsText(segs, r.startedAtUtc), "text/plain");
+  }
   async function remove(r: Row) {
     if (!confirm(`이 녹음(${fmtBytes(r.bytes)})을 완전히 삭제할까요? 복구할 수 없습니다.`)) return;
     await recordings.remove(r.sessionId); load();
@@ -71,7 +77,7 @@ export function PendingRecordings({ reloadKey, activeSessionId, onCreated }: {
         <div key={r.sessionId} className="pending-row">
           <div className="pr-info">
             <div>{fmtDateTime(r.startedAtUtc)}{r.title ? ` · ${r.title}` : ""}</div>
-            <div className="muted small">{fmtClock(r.durationSec)} · {fmtBytes(r.bytes)}{r.durationEstimated ? " · 길이 추정" : ""}</div>
+            <div className="muted small">{fmtClock(r.durationSec)} · {fmtBytes(r.bytes)}{r.durationEstimated ? " · 길이 추정" : ""}{r.liveCount ? ` · 실시간 전사 ${r.liveCount}문장` : ""}</div>
             {r.lastError && <div className="pr-error">{r.lastError.startsWith("세션 정보가") ? r.lastError : `업로드 실패: ${r.lastError}`}</div>}
           </div>
           {busyId === r.sessionId ? (
@@ -80,6 +86,7 @@ export function PendingRecordings({ reloadKey, activeSessionId, onCreated }: {
             <div className="pr-actions">
               <button className="primary small" disabled={!!busyId} onClick={() => upload(r)}>업로드</button>
               <button className="ghost small" disabled={!!busyId} onClick={() => download(r)}>파일로 저장</button>
+              {r.liveCount > 0 && <button className="ghost small" title="녹음 중 받아 둔 실시간 전사문(보정 전)을 텍스트로 저장" disabled={!!busyId} onClick={() => downloadLive(r)}>전사문 저장</button>}
               <button className="ghost small danger" disabled={!!busyId} onClick={() => remove(r)}>삭제</button>
             </div>
           )}

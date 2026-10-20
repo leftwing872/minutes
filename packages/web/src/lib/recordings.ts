@@ -21,8 +21,11 @@ export type RecordingSession = {
   uploadedMeetingId: string | null;
 };
 type ChunkRow = { key: string; sessionId: string; seq: number; blob: Blob };
+/** 실시간 전사에서 확정된 문장 하나 */
+export type LiveSegment = { sessionId: string; seq: number; speaker: string | null; text: string; startMs: number; endMs: number };
+type LiveRow = LiveSegment & { key: string };
 
-const DB = "minutes-recordings", V = 1;
+const DB = "minutes-recordings", V = 2;
 
 function open(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
@@ -32,6 +35,10 @@ function open(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains("sessions")) db.createObjectStore("sessions", { keyPath: "sessionId" });
       if (!db.objectStoreNames.contains("chunks")) {
         const s = db.createObjectStore("chunks", { keyPath: "key" });
+        s.createIndex("bySession", "sessionId");
+      }
+      if (!db.objectStoreNames.contains("live")) {
+        const s = db.createObjectStore("live", { keyPath: "key" });
         s.createIndex("bySession", "sessionId");
       }
     };
@@ -90,17 +97,35 @@ export const recordings = {
   async bytes(sessionId: string): Promise<number> {
     return (await this.chunks(sessionId)).reduce((n, b) => n + b.size, 0);
   },
+  async addLive(seg: LiveSegment) {
+    const db = await open();
+    const row: LiveRow = { ...seg, key: `${seg.sessionId}:${String(seg.seq).padStart(6, "0")}` };
+    await tx(db, "live", "readwrite", (s) => s.put(row));
+    db.close();
+  },
+  /** 세션의 실시간 전사 문장 (시간순) */
+  async live(sessionId: string): Promise<LiveSegment[]> {
+    const db = await open();
+    const rows = await new Promise<LiveRow[]>((res, rej) => {
+      const req = db.transaction("live", "readonly").objectStore("live").index("bySession").getAll(sessionId);
+      req.onsuccess = () => res(req.result as LiveRow[]);
+      req.onerror = () => rej(req.error);
+    });
+    db.close();
+    return rows.sort((a, b) => a.seq - b.seq).map(({ key: _k, ...seg }) => seg);
+  },
   async remove(sessionId: string) {
     const db = await open();
     await new Promise<void>((res, rej) => {
-      const t = db.transaction(["sessions", "chunks"], "readwrite");
+      const t = db.transaction(["sessions", "chunks", "live"], "readwrite");
       t.objectStore("sessions").delete(sessionId);
-      const idx = t.objectStore("chunks").index("bySession");
-      const req = idx.openKeyCursor(sessionId);
-      req.onsuccess = () => {
-        const c = req.result;
-        if (c) { t.objectStore("chunks").delete(c.primaryKey); c.continue(); }
-      };
+      for (const store of ["chunks", "live"] as const) {
+        const req = t.objectStore(store).index("bySession").openKeyCursor(sessionId);
+        req.onsuccess = () => {
+          const c = req.result;
+          if (c) { t.objectStore(store).delete(c.primaryKey); c.continue(); }
+        };
+      }
       t.oncomplete = () => res();
       t.onerror = () => rej(t.error);
     });

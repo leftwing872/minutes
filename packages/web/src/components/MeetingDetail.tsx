@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from "react";
-import type { Meeting, Turns, TimeSource } from "@minutes/shared";
+import type { Meeting, Turns, TimeSource, NoteStyle } from "@minutes/shared";
 import type { Session } from "../lib/api";
 import { api, ApiError } from "../lib/api";
 import { fmtDateTime, fmtDuration, isoToLocalInput, localInputToIso } from "../lib/time";
@@ -7,7 +7,7 @@ import { Badge } from "./Badge";
 import { Pipeline } from "./Pipeline";
 import { Chat } from "./Chat";
 import { Markdown } from "./Markdown";
-import { downloadText, exportFilename, noteMarkdown, printNote, transcriptText } from "../lib/export";
+import { downloadText, downloadHtml, exportFilename, noteMarkdown, printNote, transcriptText } from "../lib/export";
 
 const TIME_SOURCE: Record<TimeSource, [string, string]> = {
   file: ["파일 메타데이터 기준", "녹음 파일 내부 메타데이터에서 읽은 실제 녹음 시각"],
@@ -30,7 +30,8 @@ export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, 
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleInput, setTitleInput] = useState("");
   const [editForm, setEditForm] = useState(false);
-  const [fTitle, setFTitle] = useState(""), [fStart, setFStart] = useState(""), [fAtt, setFAtt] = useState("");
+  const [fTitle, setFTitle] = useState(""), [fStart, setFStart] = useState(""), [fAtt, setFAtt] = useState(""), [fPurpose, setFPurpose] = useState("");
+  const [regenPick, setRegenPick] = useState(false);
   const [scopePick, setScopePick] = useState(false);
   const [pickTeams, setPickTeams] = useState<string[]>([]);
   const [speakerMap, setSpeakerMap] = useState<Record<string, string>>({});
@@ -40,7 +41,7 @@ export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, 
   const resetKey = `${m.meetingId}|${m.title}|${m.startUtc}|${m.attendees.join(",")}|${JSON.stringify(m.speakers)}|${m.teamIds.join(",")}`;
   useEffect(() => {
     setNote(undefined); setTurns(undefined); setError(null); setEditing(false); setEditForm(false); setScopePick(false); setTitleEditing(false);
-    setTitleInput(m.title || m.originalFilename || ""); setFTitle(m.title); setFStart(isoToLocalInput(m.startUtc)); setFAtt(m.attendees.join(", "));
+    setTitleInput(m.title || m.originalFilename || ""); setFTitle(m.title); setFStart(isoToLocalInput(m.startUtc)); setFAtt(m.attendees.join(", ")); setFPurpose(m.purpose ?? "");
     setPickTeams(m.teamIds); setSpeakerMap(m.speakers); setAudioUrl(null);
   }, [resetKey]);
 
@@ -63,15 +64,18 @@ export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, 
     const startUtc = localInputToIso(fStart);
     if (!startUtc) { setError("시작 일시 형식이 올바르지 않습니다."); return; }
     run(async () => {
-      await api.update(m.meetingId, { title: fTitle.trim(), startUtc, attendees: fAtt.split(",").map((s) => s.trim()).filter(Boolean) });
+      await api.update(m.meetingId, { title: fTitle.trim(), startUtc, attendees: fAtt.split(",").map((s) => s.trim()).filter(Boolean), purpose: fPurpose.trim() });
       setEditForm(false); onChanged();
     });
   };
   const applyScope = () => run(async () => { await api.update(m.meetingId, { teamIds: pickTeams }); setScopePick(false); onChanged(); });
   const saveSpeakers = () => run(async () => { await api.renameSpeakers(m.meetingId, speakerMap); setTurns(undefined); onChanged(); });
-  const regenerate = () => {
+  // 현재 노트 형식 (저장된 값이 없으면 서버와 같은 기준: 30분 이상이면 리포트형)
+  const currentStyle: NoteStyle = m.noteStyle ?? ((m.durationSec ?? 0) >= 1800 ? "detailed" : "concise");
+  const regenerate = (style: NoteStyle) => {
+    setRegenPick(false);
     if (m.noteEditedAt && !confirm("직접 수정한 노트가 AI 생성 내용으로 덮어써집니다. 계속할까요?")) return;
-    run(async () => { await api.regenerateNote(m.meetingId); setNote(undefined); onChanged(); });
+    run(async () => { await api.regenerateNote(m.meetingId, style); setNote(undefined); onChanged(); });
   };
   const remove = () => { if (confirm("이 회의를 캘린더에서 삭제할까요?")) run(async () => { await api.remove(m.meetingId); onClose(); onChanged(); }); };
   const retry = () => run(async () => { await api.retry(m.meetingId); onChanged(); });
@@ -113,6 +117,7 @@ export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, 
           {m.status === "FAILED" && canEdit && <button className="ghost small retry" disabled={busy} onClick={retry}>다시 처리</button>}
         </div>
         {m.attendees.length > 0 && <div className="meta">참석자: {m.attendees.join(", ")}</div>}
+        {m.purpose && <div className="meta purpose">배경·목적: {m.purpose}</div>}
         <div className="meta">올린 사람: {m.ownerName}</div>
         <div className="meta scope-row">
           {m.teamIds.length === 0
@@ -140,7 +145,8 @@ export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, 
         <div className="edit-form">
           <label>회의명<input value={fTitle} onChange={(e) => setFTitle(e.target.value)} /></label>
           <label>시작 일시<input type="datetime-local" value={fStart} onChange={(e) => setFStart(e.target.value)} /></label>
-          <label>참석자<input placeholder="쉼표로 구분" value={fAtt} onChange={(e) => setFAtt(e.target.value)} /></label>
+          <label>참석자<input placeholder="쉼표로 구분. 소속도 적으면 좋음 — 예) AWS: 홍길동, 넥슨: 김철수" value={fAtt} onChange={(e) => setFAtt(e.target.value)} /></label>
+          <label>배경·목적<textarea rows={2} placeholder="회의가 열린 배경과 목적 — 노트 재생성 시 개요에 반영됩니다" value={fPurpose} onChange={(e) => setFPurpose(e.target.value)} /></label>
           <div className="cf-actions"><button className="primary small" disabled={busy} onClick={saveForm}>저장</button><button className="ghost small" onClick={() => setEditForm(false)}>취소</button></div>
         </div>
       )}
@@ -165,11 +171,23 @@ export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, 
         <button className="ghost small" title="전문을 클립보드로 복사" disabled={tab === "note" ? note === undefined : turns === undefined} onClick={copy}>복사</button>
         <button className="ghost small" title={tab === "note" ? "미팅노트를 마크다운(.md) 파일로 저장" : "전사문을 텍스트(.txt) 파일로 저장"} disabled={!exportable} onClick={download}>{tab === "note" ? "MD 저장" : "TXT 저장"}</button>
         {tab === "note" && <button className="ghost small" title="인쇄 대화상자에서 'PDF로 저장'을 선택하세요" disabled={!exportable} onClick={() => printNote(m, note ?? "")}>PDF 저장</button>}
+        {tab === "note" && <button className="ghost small" title="스타일이 포함된 단일 HTML 파일 — 메일·메신저로 공유하기 좋습니다" disabled={!exportable} onClick={() => downloadHtml(m, note ?? "")}>HTML 저장</button>}
         {m.status === "DONE" && <button className="ghost small" onClick={() => audioUrl ? setAudioUrl(null) : loadAudio()}>{audioUrl ? "녹음 닫기" : "녹음 듣기"}</button>}
         <span className="spacer" />
         {canEdit && tab === "note" && note !== undefined && !editing && m.status === "DONE" && <button className="ghost small" onClick={() => { setDraft(note); setEditing(true); }}>노트 수정</button>}
         {canEdit && <button className={`ghost small ${editForm ? "on" : ""}`} onClick={() => setEditForm((v) => !v)}>일정</button>}
-        {canEdit && m.status === "DONE" && <button className="ghost small" disabled={busy || editing} onClick={regenerate}>노트 재생성</button>}
+        {canEdit && m.status === "DONE" && (
+          <span className="regen">
+            <button className={`ghost small ${regenPick ? "on" : ""}`} disabled={busy || editing} onClick={() => setRegenPick((v) => !v)}>노트 재생성 ▾</button>
+            {regenPick && (
+              <div className="regen-pick">
+                <button className={`ghost small ${currentStyle === "concise" ? "on" : ""}`} onClick={() => regenerate("concise")}>간결 요약</button>
+                <button className={`ghost small ${currentStyle === "detailed" ? "on" : ""}`} onClick={() => regenerate("detailed")}>상세 리포트</button>
+                <span className="muted small">현재: {currentStyle === "detailed" ? "상세 리포트" : "간결 요약"}. 리포트는 개요·주제별 섹션·질의응답·후속 논의까지 담습니다.</span>
+              </div>
+            )}
+          </span>
+        )}
         {canEdit && <button className="ghost small danger" disabled={busy} onClick={remove}>삭제</button>}
       </div>
 

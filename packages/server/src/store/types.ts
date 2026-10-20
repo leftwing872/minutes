@@ -1,7 +1,7 @@
 import type { Meeting, Team, AdminUser, SessionUser } from "@minutes/shared";
 
 export type MeetingPatch = Partial<
-  Pick<Meeting, "title" | "startUtc" | "durationSec" | "timeSource" | "attendees" | "teamIds" | "status"
+  Pick<Meeting, "title" | "startUtc" | "durationSec" | "timeSource" | "attendees" | "purpose" | "noteStyle" | "teamIds" | "status"
     | "statusMessage" | "bytes" | "notePreview" | "noteEditedAt" | "speakers" | "hasRefined">
 > & { transcribeJob?: string | null };
 

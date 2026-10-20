@@ -253,6 +253,22 @@ export class MinutesStack extends Stack {
       idTokenValidity: Duration.hours(1), accessTokenValidity: Duration.hours(1), refreshTokenValidity: Duration.days(30),
     });
 
+    // ---------- 실시간 전사용 Identity Pool ----------
+    // 로그인한 사용자가 브라우저에서 Transcribe Streaming 에 직접 연결할 수 있는 임시 자격증명. 권한은 스트리밍 시작 하나만.
+    const identityPool = new cognito.CfnIdentityPool(this, "IdentityPool", {
+      allowUnauthenticatedIdentities: false,
+      cognitoIdentityProviders: [{ clientId: client.userPoolClientId, providerName: pool.userPoolProviderName, serverSideTokenCheck: true }],
+    });
+    const liveRole = new iam.Role(this, "LiveTranscribeRole", {
+      description: "minutes: browser live transcription (Transcribe Streaming only)",
+      assumedBy: new iam.FederatedPrincipal("cognito-identity.amazonaws.com", {
+        StringEquals: { "cognito-identity.amazonaws.com:aud": identityPool.ref },
+        "ForAnyValue:StringLike": { "cognito-identity.amazonaws.com:amr": "authenticated" },
+      }, "sts:AssumeRoleWithWebIdentity"),
+    });
+    liveRole.addToPolicy(new iam.PolicyStatement({ actions: ["transcribe:StartStreamTranscriptionWebSocket", "transcribe:StartStreamTranscription"], resources: ["*"] }));
+    new cognito.CfnIdentityPoolRoleAttachment(this, "IdentityPoolRoles", { identityPoolId: identityPool.ref, roles: { authenticated: liveRole.roleArn } });
+
     // ---------- 웹 배포 ----------
     const cognitoDomainUrl = `https://${domain.domainName}.auth.${this.region}.amazoncognito.com`;
     new s3deploy.BucketDeployment(this, "WebAssets", {
@@ -268,7 +284,7 @@ export class MinutesStack extends Stack {
         s3deploy.Source.jsonData("config.json", {
           region: this.region, userPoolId: pool.userPoolId, clientId: client.userPoolClientId,
           cognitoAuthority: `https://cognito-idp.${this.region}.amazonaws.com/${pool.userPoolId}`,
-          cognitoDomain: cognitoDomainUrl, redirectUri: siteUrl, apiBase: "/api",
+          cognitoDomain: cognitoDomainUrl, redirectUri: siteUrl, apiBase: "/api", identityPoolId: identityPool.ref,
         }),
       ],
       cacheControl: [s3deploy.CacheControl.noCache()],
@@ -305,6 +321,7 @@ export class MinutesStack extends Stack {
     new CfnOutput(this, "ApiEndpoint", { value: httpApi.apiEndpoint });
     new CfnOutput(this, "UserPoolId", { value: pool.userPoolId });
     new CfnOutput(this, "UserPoolClientId", { value: client.userPoolClientId });
+    new CfnOutput(this, "IdentityPoolId", { value: identityPool.ref });
     new CfnOutput(this, "DataBucket", { value: data.bucketName });
     new CfnOutput(this, "TableName", { value: table.tableName });
     new CfnOutput(this, "StateMachineArn", { value: stateMachine.stateMachineArn });

@@ -28,6 +28,8 @@ export function useRecorder() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<RecordingSession | null>(null);
+  /** 실제 녹음되는 스트림 (마이크 또는 마이크+탭 믹스). 실시간 전사가 함께 소비한다 */
+  const [recStream, setRecStream] = useState<MediaStream | null>(null);
 
   const rec = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -40,6 +42,8 @@ export function useRecorder() {
   const sessionRef = useRef<RecordingSession | null>(null);
 
   const total = () => accumulated.current + (activeSince.current != null ? performance.now() - activeSince.current : 0);
+  /** 현재 녹음 경과 ms (일시정지 제외). 참조가 안정적이라 콜백으로 넘길 수 있다 */
+  const elapsedMs = useCallback(() => total(), []);
 
   useEffect(() => {
     if (status !== "recording") return;
@@ -62,7 +66,7 @@ export function useRecorder() {
     displayStream.current?.getTracks().forEach((t) => t.stop());
     audioCtx.current?.close().catch(() => {});
     stream.current = null; displayStream.current = null; audioCtx.current = null; rec.current = null;
-    setTabAudioActive(false);
+    setTabAudioActive(false); setRecStream(null);
   };
 
   /** 탭/화면 오디오 스트림 획득. 사용자가 취소하면 null (마이크만 녹음) */
@@ -128,6 +132,7 @@ export function useRecorder() {
     sessionRef.current = s; setSession(s);
     seq.current = 0; accumulated.current = 0; activeSince.current = performance.now(); setElapsedSec(0);
 
+    setRecStream(recStream);
     const mr = new MediaRecorder(recStream, mimeType ? { mimeType, audioBitsPerSecond: 64_000 } : undefined);
     rec.current = mr;
     mr.ondataavailable = (ev) => {
@@ -172,5 +177,5 @@ export function useRecorder() {
   }, []);
 
   useEffect(() => () => cleanup(), []);
-  return { status, elapsedSec, error, session, start, pause, resume, stop, tabAudioActive };
+  return { status, elapsedSec, elapsedMs, error, session, start, pause, resume, stop, tabAudioActive, recStream };
 }

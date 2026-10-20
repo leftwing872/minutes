@@ -1,6 +1,6 @@
 import type {
   Meeting, Turns, SessionUser, Team, CreateUploadRequest, CreateUploadResponse, UpdateMeetingRequest, AdminUser,
-  InviteUserRequest,
+  InviteUserRequest, NoteStyle,
 } from "@minutes/shared";
 
 export class ApiError extends Error {
@@ -10,6 +10,8 @@ export class ApiError extends Error {
 let tokenGetter: () => string | undefined = () => undefined;
 /** Cognito 모드에서 id_token 공급자 등록 (로컬 dev 는 미등록) */
 export const setTokenGetter = (fn: () => string | undefined) => { tokenGetter = fn; };
+/** 현재 id_token (실시간 전사의 Identity Pool 교환에 사용) */
+export const getIdToken = () => tokenGetter();
 
 async function request(path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
   const headers: Record<string, string> = {};
@@ -51,7 +53,7 @@ export const api = {
   retry: (id: string) => request(`/meetings/${encodeURIComponent(id)}/retry`, { method: "POST" }).then(json<Meeting>),
   renameSpeakers: (id: string, speakers: Record<string, string>) =>
     request(`/meetings/${encodeURIComponent(id)}/speakers`, { method: "POST", body: { speakers } }),
-  regenerateNote: (id: string) => request(`/meetings/${encodeURIComponent(id)}/regenerate-note`, { method: "POST" }),
+  regenerateNote: (id: string, style?: NoteStyle) => request(`/meetings/${encodeURIComponent(id)}/regenerate-note`, { method: "POST", body: { style } }),
   audioUrl: (id: string) => request(`/meetings/${encodeURIComponent(id)}/audio-url`).then(json<{ url: string }>),
   adminUsers: () => request("/admin/users").then(json<AdminUser[]>),
   inviteUser: (body: InviteUserRequest) =>

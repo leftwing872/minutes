@@ -23,6 +23,10 @@ export const Visibility = z.object({
   teamIds: z.array(z.string()),
 });
 
+/** 노트 길이/형식: concise = 요약 중심, detailed = 리포트(개요·주제별 섹션·Q&A·후속 논의) */
+export const NoteStyle = z.enum(["concise", "detailed"]);
+export type NoteStyle = z.infer<typeof NoteStyle>;
+
 export const Meeting = z.object({
   meetingId: z.string(),
   ownerSub: z.string(),
@@ -33,6 +37,10 @@ export const Meeting = z.object({
   durationSec: z.number().nullable(),
   timeSource: TimeSource,
   attendees: z.array(z.string()),
+  /** 회의 배경·목적 (사용자 입력, 노트의 개요에 반영). 예전 레코드에는 없을 수 있음 */
+  purpose: z.string().optional(),
+  /** 마지막으로 노트를 만든 형식. 없으면 길이에 따라 자동 */
+  noteStyle: NoteStyle.optional(),
   teamIds: z.array(z.string()),
   status: MeetingStatus,
   statusMessage: z.string().nullable(),
@@ -87,6 +95,7 @@ export const CreateUploadRequest = z.object({
   durationSec: z.number().optional(),
   timeSource: TimeSource.optional(),
   attendees: z.array(z.string()).optional(),
+  purpose: z.string().optional(),
   teamIds: z.array(z.string()).optional(),
 });
 export type CreateUploadRequest = z.infer<typeof CreateUploadRequest>;
@@ -103,9 +112,13 @@ export const UpdateMeetingRequest = z.object({
   title: z.string().optional(),
   startUtc: z.string().optional(),
   attendees: z.array(z.string()).optional(),
+  purpose: z.string().optional(),
   teamIds: z.array(z.string()).optional(),
 });
 export type UpdateMeetingRequest = z.infer<typeof UpdateMeetingRequest>;
+
+export const RegenerateNoteRequest = z.object({ style: NoteStyle.optional() });
+export type RegenerateNoteRequest = z.infer<typeof RegenerateNoteRequest>;
 
 export const RenameSpeakersRequest = z.object({
   speakers: z.record(z.string(), z.string()),

@@ -25,6 +25,14 @@ export class Db {
   }
 
   private migrate() {
+    this.createTables();
+    // 추가된 컬럼 (SQLite 는 ADD COLUMN IF NOT EXISTS 가 없어 직접 확인)
+    const cols = new Set((this.sql.prepare(`PRAGMA table_info(meetings)`).all() as { name: string }[]).map((c) => c.name));
+    if (!cols.has("purpose")) this.sql.exec(`ALTER TABLE meetings ADD COLUMN purpose TEXT`);
+    if (!cols.has("note_style")) this.sql.exec(`ALTER TABLE meetings ADD COLUMN note_style TEXT`);
+  }
+
+  private createTables() {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS meetings (
         meeting_id TEXT PRIMARY KEY,
@@ -79,6 +87,8 @@ export class Db {
       durationSec: r.duration_sec ?? null,
       timeSource: r.time_source,
       attendees: JSON.parse(r.attendees),
+      purpose: r.purpose ?? undefined,
+      noteStyle: r.note_style ?? undefined,
       teamIds: JSON.parse(r.team_ids),
       status: r.status,
       statusMessage: r.status_message ?? null,
@@ -98,14 +108,16 @@ export class Db {
     this.sql
       .prepare(
         `INSERT INTO meetings (meeting_id, owner_sub, owner_name, title, start_utc, duration_sec, time_source,
-          attendees, team_ids, status, status_message, original_filename, content_type, bytes, note_preview,
+          attendees, purpose, note_style, team_ids, status, status_message, original_filename, content_type, bytes, note_preview,
           note_edited_at, speakers, has_refined, created_at, updated_at)
          VALUES (@meetingId, @ownerSub, @ownerName, @title, @startUtc, @durationSec, @timeSource,
-          @attendees, @teamIds, @status, @statusMessage, @originalFilename, @contentType, @bytes, @notePreview,
+          @attendees, @purpose, @noteStyle, @teamIds, @status, @statusMessage, @originalFilename, @contentType, @bytes, @notePreview,
           @noteEditedAt, @speakers, @hasRefined, @createdAt, @updatedAt)`,
       )
       .run({
         ...m,
+        purpose: m.purpose ?? null,
+        noteStyle: m.noteStyle ?? null,
         attendees: JSON.stringify(m.attendees),
         teamIds: JSON.stringify(m.teamIds),
         speakers: JSON.stringify(m.speakers),
@@ -143,7 +155,7 @@ export class Db {
     patch: Partial<
       Pick<
         Meeting,
-        | "title" | "startUtc" | "durationSec" | "timeSource" | "attendees" | "teamIds" | "status"
+        | "title" | "startUtc" | "durationSec" | "timeSource" | "attendees" | "purpose" | "noteStyle" | "teamIds" | "status"
         | "statusMessage" | "bytes" | "notePreview" | "noteEditedAt" | "speakers" | "hasRefined"
       >
     > & { transcribeJob?: string | null },
@@ -156,6 +168,8 @@ export class Db {
       durationSec: ["duration_sec", (v) => v],
       timeSource: ["time_source", (v) => v],
       attendees: ["attendees", (v) => JSON.stringify(v)],
+      purpose: ["purpose", (v) => v],
+      noteStyle: ["note_style", (v) => v],
       teamIds: ["team_ids", (v) => JSON.stringify(v)],
       status: ["status", (v) => v],
       statusMessage: ["status_message", (v) => v],

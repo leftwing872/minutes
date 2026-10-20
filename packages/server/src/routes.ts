@@ -1,7 +1,8 @@
 import { Hono, type MiddlewareHandler } from "hono";
 import { randomUUID } from "node:crypto";
 import {
-  CreateUploadRequest, UpdateMeetingRequest, RenameSpeakersRequest, InviteUserRequest, type Meeting, type SessionUser, type Turns,
+  CreateUploadRequest, UpdateMeetingRequest, RenameSpeakersRequest, RegenerateNoteRequest, InviteUserRequest,
+  type Meeting, type SessionUser, type Turns,
 } from "@minutes/shared";
 import type { MeetingStore, TeamStore, UserDirectory, PipelineStarter } from "./store/types.js";
 import { visibleTo } from "./store/types.js";
@@ -56,7 +57,7 @@ export function buildApi(d: Deps) {
       meetingId, ownerSub: u.sub, ownerName: u.name, title: b.title?.trim() ?? "",
       startUtc: b.startUtc ?? now, durationSec: b.durationSec ?? null,
       timeSource: b.timeSource ?? (b.startUtc ? "manual" : "upload"),
-      attendees: b.attendees ?? [], teamIds: (b.teamIds ?? []).filter((t) => myTeams.includes(t)),
+      attendees: b.attendees ?? [], purpose: b.purpose?.trim() || undefined, teamIds: (b.teamIds ?? []).filter((t) => myTeams.includes(t)),
       status: "PENDING_UPLOAD", statusMessage: null, originalFilename: b.filename, contentType: b.contentType, bytes: null,
       notePreview: null, noteEditedAt: null, speakers: {}, hasRefined: false, createdAt: now, updatedAt: now,
     };
@@ -86,6 +87,7 @@ export function buildApi(d: Deps) {
       ...(p.title !== undefined ? { title: p.title.trim() } : {}),
       ...(p.startUtc !== undefined ? { startUtc: p.startUtc, timeSource: "manual" } : {}),
       ...(p.attendees !== undefined ? { attendees: p.attendees } : {}),
+      ...(p.purpose !== undefined ? { purpose: p.purpose.trim() } : {}),
       ...(p.teamIds !== undefined ? { teamIds: p.teamIds } : {}),
     });
     return c.json(await d.meetings.get(m.meetingId));
@@ -143,7 +145,9 @@ export function buildApi(d: Deps) {
   api.post("/meetings/:id/regenerate-note", async (c) => {
     const m = await loadMeeting(c, true); if (isRes(m)) return m;
     if (m.status !== "DONE") return c.json({ error: "처리가 끝난 회의만 재생성할 수 있습니다." }, 409);
-    await d.meetings.update(m.meetingId, { status: "SUMMARIZING", statusMessage: null });
+    const body = RegenerateNoteRequest.safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+    await d.meetings.update(m.meetingId, { status: "SUMMARIZING", statusMessage: null, ...(body.data.style ? { noteStyle: body.data.style } : {}) });
     await d.pipeline.regenerate(m.meetingId);
     return c.json(await d.meetings.get(m.meetingId));
   });

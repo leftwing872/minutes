@@ -110,9 +110,11 @@ export async function stepSummarize(store: MeetingStore, id: string) {
   const m = await must(store, id);
   const turns = (await getJson<Turns>(keys.turns(id)))!;
   const src: Turn[] = turns.refined ?? turns.raw;
-  log(id, "미팅노트 작성");
+  // 형식: 사용자가 고른 값 > 길이 기준 자동 (30분 이상이면 리포트형)
+  const style = m.noteStyle ?? ((m.durationSec ?? 0) >= 1800 ? "detailed" : "concise");
+  log(id, `미팅노트 작성 (${style})`);
   const r = await summarize(src, {
-    title: m.title, attendees: m.attendees, speakers: m.speakers,
+    title: m.title, attendees: m.attendees, speakers: m.speakers, purpose: m.purpose ?? "", style,
     startLocal: new Intl.DateTimeFormat("ko-KR", { dateStyle: "full", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(m.startUtc)),
     durationLabel: m.durationSec ? `${Math.round(m.durationSec / 60)}분` : "길이 미상",
   });
@@ -120,7 +122,7 @@ export async function stepSummarize(store: MeetingStore, id: string) {
   const speakers = { ...r.speakers, ...m.speakers }; // 사용자가 지정한 이름이 우선, 나머지는 모델 추정
   await store.update(id, {
     ...(r.title && !m.title ? { title: r.title } : {}),
-    notePreview: notePreview(r.note), noteEditedAt: null, speakers, status: "DONE", statusMessage: null,
+    notePreview: notePreview(r.note), noteEditedAt: null, speakers, noteStyle: style, status: "DONE", statusMessage: null,
   });
   log(id, "완료");
 }

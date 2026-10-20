@@ -186,6 +186,11 @@ vLLM 등으로 `/v1/audio/transcriptions` 를 서빙하면 로컬 러너가 동�
 
 ## 기능 메모
 
+- **실시간 전사**(배포 환경): 녹음 중 오디오를 브라우저가 Cognito Identity Pool 임시 자격증명으로 Amazon Transcribe Streaming 에 직접 보내 말하는 내용을 바로 보여준다 (`web/src/lib/liveTranscribe.ts`). 확정 문장은 IndexedDB(`live` 스토어)에 녹음 조각과 함께 저장되어 업로드·파이프라인이 실패해도 "업로드되지 않은 녹음"에서 텍스트로 저장할 수 있다. 서버는 오디오 경로에 없다.
+- **노트 형식**: `concise`(요약) / `detailed`(리포트: 개요·번호 섹션·질의응답·후속 논의). 지정이 없으면 30분 이상 회의는 리포트형. "노트 재생성 ▾"에서 선택하며 `meeting.noteStyle` 에 저장된다.
+- **배경·목적**(`meeting.purpose`)과 참석자의 "소속: 이름" 표기는 노트 개요와 "어느 쪽이 말했는지" 정리에 쓰인다.
+- **내보내기**: 미팅노트 MD / HTML(단일 파일, 웹폰트) / PDF(브라우저 인쇄), 전사문 TXT.
+
 - 노트 편집기: 마크다운 textarea + 실시간 미리보기.
 - `timeSource` 값: `file`(파일 메타) / `recorder` / `manual` / `upload`.
 - 공유 범위: `teamIds: []` 가 "나만 보기".

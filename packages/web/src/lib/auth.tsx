@@ -6,13 +6,19 @@ import { setTokenGetter } from "./api";
 /** 배포 시 CDK 가 S3 에 쓰는 /config.json. 없으면(로컬 dev) 인증 없이 동작 */
 export type AppConfig = {
   region?: string; userPoolId?: string; clientId?: string; cognitoAuthority?: string; cognitoDomain?: string; redirectUri?: string;
+  /** 실시간 전사용 Cognito Identity Pool (없으면 기능 숨김) */
+  identityPoolId?: string;
 };
+
+let appConfig: AppConfig = {};
+export const getAppConfig = () => appConfig;
 
 export async function loadConfig(): Promise<AppConfig> {
   try {
     const r = await fetch("/config.json", { cache: "no-store" });
     if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return {};
-    return (await r.json()) as AppConfig;
+    appConfig = (await r.json()) as AppConfig;
+    return appConfig;
   } catch { return {}; }
 }
 

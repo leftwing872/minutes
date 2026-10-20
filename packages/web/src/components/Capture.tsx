@@ -4,6 +4,7 @@ import { api, uploadToS3 } from "../lib/api";
 import { useRecorder, recorderSupported, tabAudioSupported } from "../lib/useRecorder";
 import { recordings, recordingFilename, type RecordingSession } from "../lib/recordings";
 import { readFileMeta } from "../lib/audioMeta";
+import { liveSupported, liveTranscript } from "../lib/liveTranscribe";
 import { fmtClock, localInputToIso, isoToLocalInput } from "../lib/time";
 
 type Props = {
@@ -25,11 +26,25 @@ export function Capture(p: Props) {
   const [startInput, setStartInput] = useState("");
   const [title, setTitle] = useState("");
   const [attendees, setAttendees] = useState("");
+  const [purpose, setPurpose] = useState("");
   const [teamIds, setTeamIds] = useState<string[]>(p.defaultTeamIds);
   const [metaHint, setMetaHint] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [includeTab, setIncludeTab] = useState(() => localStorage.getItem("minutes.includeTabAudio") === "1");
   const toggleTab = (v: boolean) => { setIncludeTab(v); localStorage.setItem("minutes.includeTabAudio", v ? "1" : "0"); };
+  const [liveOn, setLiveOn] = useState(() => localStorage.getItem("minutes.liveTranscript") !== "0");
+  const toggleLive = (v: boolean) => { setLiveOn(v); localStorage.setItem("minutes.liveTranscript", v ? "1" : "0"); };
+
+  // 녹음 상태에 맞춰 실시간 전사 시작/일시정지/종료
+  useEffect(() => {
+    if (!liveOn || !liveSupported()) return;
+    const sid = rec.session?.sessionId;
+    if (rec.status === "recording" && rec.recStream && sid) {
+      if (liveTranscript.getState().sessionId !== sid) liveTranscript.start(rec.recStream, sid, rec.elapsedMs);
+      else liveTranscript.setPaused(false);
+    } else if (rec.status === "paused") liveTranscript.setPaused(true);
+    else if (rec.status === "idle" && liveTranscript.getState().sessionId) liveTranscript.stop();
+  }, [rec.status, rec.recStream, rec.session?.sessionId, liveOn]);
 
   useEffect(() => { p.onRecordingChange(rec.session?.sessionId); }, [rec.session?.sessionId]);
   useEffect(() => { if (rec.error) p.onError(rec.error); }, [rec.error]);
@@ -72,6 +87,7 @@ export function Capture(p: Props) {
       await uploadToS3(r.uploadUrl, blob, s.mimeType, (ratio) => setUploading({ ratio }));
       await api.completeUpload(r.meetingId);
       await recordings.remove(s.sessionId);
+      if (liveTranscript.getState().sessionId === s.sessionId) liveTranscript.clear(); // 서버에 올라갔으니 안전망 불필요
       p.onPendingChange();
       p.onCreated();
     } catch (e: any) {
@@ -108,6 +124,7 @@ export function Capture(p: Props) {
         timeSource: meta.recordedAtUtc && isoToLocalInput(meta.recordedAtUtc) === startInput ? "file" : "manual",
         title: title.trim() || undefined,
         attendees: attendees.split(",").map((s) => s.trim()).filter(Boolean),
+        purpose: purpose.trim() || undefined,
         teamIds,
       });
       await uploadToS3(r.uploadUrl, f, contentType, (ratio) => setUploading({ ratio }));
@@ -117,7 +134,7 @@ export function Capture(p: Props) {
     finally { setUploading(null); }
   }
 
-  function resetForm() { setFile(null); setTitle(""); setAttendees(""); setStartInput(""); setMetaHint(null); setTeamIds(p.defaultTeamIds); }
+  function resetForm() { setFile(null); setTitle(""); setAttendees(""); setPurpose(""); setStartInput(""); setMetaHint(null); setTeamIds(p.defaultTeamIds); }
 
   return (
     <div className={`capture ${dragging ? "dragging" : ""}`}>
@@ -151,6 +168,11 @@ export function Capture(p: Props) {
                 <input type="checkbox" checked={includeTab} onChange={(e) => toggleTab(e.target.checked)} /> 화면 소리 포함
               </label>
             )}
+            {recorderSupported() && liveSupported() && (
+              <label className="hint tab-audio" title="녹음하면서 말하는 내용을 바로 글로 보여줍니다 (보정 전 원문). 업로드나 전사가 실패해도 이 전사문은 브라우저에 남아 복사할 수 있습니다.">
+                <input type="checkbox" checked={liveOn} onChange={(e) => toggleLive(e.target.checked)} /> 실시간 전사
+              </label>
+            )}
             <button onClick={() => fileInput.current?.click()}>파일 업로드</button>
             <span className="hint">끌어다 놓기도 됩니다</span>
             <input ref={fileInput} type="file" hidden accept="audio/*,video/mp4,.m4a,.mp3,.wav,.mp4,.webm,.ogg,.flac"
@@ -165,7 +187,8 @@ export function Capture(p: Props) {
           <label>회의 시작 일시 *<input type="datetime-local" required value={startInput} onChange={(e) => setStartInput(e.target.value)} /></label>
           <p className="cf-hint muted small">{metaHint ?? "길이는 파일에서 읽어 종료 시각을 계산합니다. 녹음 시각이 파일에 들어 있으면 (아이폰 음성 메모 등) 그 값을 우선합니다."}</p>
           <label>회의명<input value={title} placeholder="비워 두면 전사 후 자동 생성" onChange={(e) => setTitle(e.target.value)} /></label>
-          <label>참석자<input value={attendees} placeholder="쉼표로 구분 — 화자 이름 추정에 사용됩니다" onChange={(e) => setAttendees(e.target.value)} /></label>
+          <label>참석자<input value={attendees} placeholder="쉼표로 구분. 소속도 적으면 좋음 — 예) AWS: 홍길동, 넥슨: 김철수" title="화자 이름 추정과 '누가 어느 쪽에서 말했는지' 정리에 쓰입니다" onChange={(e) => setAttendees(e.target.value)} /></label>
+          <label>배경·목적<textarea rows={2} value={purpose} placeholder="회의가 열린 배경과 목적 (노트의 개요에 반영) — 비워도 됩니다" onChange={(e) => setPurpose(e.target.value)} /></label>
           {p.teams.length > 0 && (
             <label>공유 범위
               <select value={teamIds[0] ?? ""} onChange={(e) => setTeamIds(e.target.value ? [e.target.value] : [])}>

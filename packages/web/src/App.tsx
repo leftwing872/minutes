@@ -6,6 +6,7 @@ import { useAppAuth } from "./lib/auth";
 import { dayKey, todayKey } from "./lib/time";
 import { Capture } from "./components/Capture";
 import { PendingRecordings } from "./components/PendingRecordings";
+import { LiveTranscript } from "./components/LiveTranscript";
 import { CalendarDrawer, type CalView } from "./components/Calendar";
 import { MeetingList } from "./components/MeetingList";
 import { MeetingDetail } from "./components/MeetingDetail";
@@ -128,6 +129,7 @@ export function App() {
       </header>
 
       {error && <div className="alert error"><span>{error}</span><button className="ghost small" onClick={() => setError(null)}>닫기</button></div>}
+      <LiveTranscript />
       <PendingRecordings reloadKey={pendingKey} activeSessionId={activeSessionId} onCreated={onCreated} />
       {calOpen && <CalendarDrawer view={view} anchor={anchor} meetings={meetings} selectedId={selectedId} onView={setView} onAnchor={setAnchor} onSelect={setSelectedId} onClose={() => setCalOpen(false)} />}
 
