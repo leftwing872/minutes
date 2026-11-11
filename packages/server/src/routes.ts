@@ -9,6 +9,7 @@ import { visibleTo } from "./store/types.js";
 import { keys, presignPut, presignGet, headObject, getJson, getText, putText, deletePrefix } from "./aws.js";
 import { notePreview } from "./pipeline/summarize.js";
 import { requireAdmin, type AuthEnv } from "./auth.js";
+import { warmQwen, warmSupported } from "./pipeline/warm.js";
 
 export type Deps = {
   meetings: MeetingStore; teams: TeamStore; users: UserDirectory; pipeline: PipelineStarter;
@@ -37,6 +38,14 @@ export function buildApi(d: Deps) {
     if (!currentPassword || !newPassword) return c.json({ error: "비밀번호를 입력해 주세요." }, 400);
     await d.users.changePassword(c.get("user"), currentPassword, newPassword, accessToken);
     return c.json({ ok: true });
+  });
+
+  // ---------- Qwen 예열 (녹음 시작 시 호출) ----------
+  api.post("/qwen/warm", async (c) => {
+    if (!warmSupported()) return c.json({ warmed: false });
+    const { until } = await warmQwen();
+    console.log(`[warm] ${c.get("user").sub} Qwen 예열 요청 → ${until} 까지 유지`);
+    return c.json({ warmed: true, until });
   });
 
   // ---------- 회의 ----------

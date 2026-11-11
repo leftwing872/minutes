@@ -46,6 +46,8 @@ export const api = {
   transcript: (id: string) => request(`/meetings/${encodeURIComponent(id)}/transcript`).then((r) => r.text()),
   note: (id: string) => request(`/meetings/${encodeURIComponent(id)}/note`).then((r) => r.text()),
   saveNote: (id: string, note: string) => request(`/meetings/${encodeURIComponent(id)}/note`, { method: "PUT", body: { note } }),
+  /** 녹음 시작 시 Qwen3-ASR 엔드포인트 예열 (회의 종료 후 콜드스타트 방지) */
+  warmQwen: () => request("/qwen/warm", { method: "POST" }).then(json<{ warmed: boolean; until?: string }>),
   createUpload: (body: CreateUploadRequest) => request("/uploads", { method: "POST", body }).then(json<CreateUploadResponse>),
   completeUpload: (id: string) => request(`/uploads/${encodeURIComponent(id)}/complete`, { method: "POST" }).then(json<Meeting>),
   update: (id: string, body: UpdateMeetingRequest) => request(`/meetings/${encodeURIComponent(id)}`, { method: "PATCH", body }).then(json<Meeting>),

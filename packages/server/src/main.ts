@@ -34,6 +34,6 @@ if (fs.existsSync(path.join(config.webDist, "index.html"))) {
 }
 if (!(await hasFfmpeg())) console.warn("경고: ffmpeg/ffprobe 를 찾을 수 없습니다.");
 
-serve({ fetch: app.fetch, port: config.port }, (info) => {
+serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`minutes server  http://localhost:${info.port}  (bucket=${config.bucket}, region=${config.region}, qwen=${config.qwen.url ? "on" : "off"})`);
 });

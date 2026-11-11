@@ -11,6 +11,8 @@ const env = (k: string, d?: string): string => {
 
 export const config = {
   port: Number(env("PORT", "8787")),
+  /** 로컬 서버 바인드 주소. 개발용 인증(DEV_USER)이라 기본은 loopback 만 */
+  host: env("HOST", "127.0.0.1"),
   region: env("AWS_REGION", "us-east-1"),
   bucket: env("S3_BUCKET"),
   dataDir: path.resolve(env("DATA_DIR", "./data")),

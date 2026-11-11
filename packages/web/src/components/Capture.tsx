@@ -60,6 +60,8 @@ export function Capture(p: Props) {
   async function startRecording() {
     await rec.start({ title: "", attendees: [], teamIds: p.defaultTeamIds, includeTabAudio: includeTab && tabAudioSupported() });
     p.onPendingChange();
+    // 회의 중에 Qwen3-ASR 엔드포인트를 미리 띄워 종료 후 콜드스타트를 피한다. 실패해도 녹음에는 영향 없음.
+    api.warmQwen().catch((e) => console.warn("Qwen 예열 실패", e));
   }
 
   /** 종료 후 전사 */

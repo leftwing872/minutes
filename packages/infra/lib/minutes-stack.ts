@@ -128,11 +128,18 @@ export class MinutesStack extends Stack {
     table.grantReadWriteData(pipelineFn);
     pipelineFn.addToRolePolicy(bedrockPolicy);
     pipelineFn.addToRolePolicy(transcribePolicy);
+    // Qwen 예열: 녹음 시작 시 API 가 MinCapacity=1, 파이프라인 종료 시 0 (Application Auto Scaling 은 리소스 단위 ARN 이 없어 * 사용)
+    const qwenScalingPolicy = new iam.PolicyStatement({
+      actions: ["application-autoscaling:RegisterScalableTarget", "application-autoscaling:PutScheduledAction", "application-autoscaling:DeleteScheduledAction"],
+      resources: ["*"],
+      conditions: { StringEquals: { "application-autoscaling:service-namespace": "sagemaker", "application-autoscaling:scalable-dimension": "sagemaker:variant:DesiredInstanceCount" } },
+    });
     if (props.qwenEndpointName) {
       pipelineFn.addToRolePolicy(new iam.PolicyStatement({
         actions: ["sagemaker:InvokeEndpointAsync"],
         resources: [`arn:aws:sagemaker:${this.region}:${this.account}:endpoint/${props.qwenEndpointName}`],
       }));
+      pipelineFn.addToRolePolicy(qwenScalingPolicy);
     }
 
     const invoke = (id: string, step: string, extraPayload: Record<string, unknown> = {}, resultPath: string = sfn.JsonPath.DISCARD) =>
@@ -198,6 +205,7 @@ export class MinutesStack extends Stack {
     data.grantReadWrite(apiFn);
     table.grantReadWriteData(apiFn);
     stateMachine.grantStartExecution(apiFn);
+    if (props.qwenEndpointName) apiFn.addToRolePolicy(qwenScalingPolicy);
     apiFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ["cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup", "cognito-idp:AdminCreateUser", "cognito-idp:AdminSetUserPassword",
         "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminDeleteUser", "cognito-idp:AdminGetUser"],

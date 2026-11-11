@@ -8,6 +8,7 @@ import { qwenEnabled, prepareQwen, checkQwen, type QwenChunk } from "./qwen.js";
 import { refineWindow, windowize } from "./refine.js";
 import { summarize, notePreview } from "./summarize.js";
 import { probe, withTempDir } from "../audio.js";
+import { coolQwenQuietly } from "./warm.js";
 
 /**
  * 파이프라인 단계. 로컬 러너와 Step Functions Lambda 가 공유한다.
@@ -125,11 +126,13 @@ export async function stepSummarize(store: MeetingStore, id: string) {
     notePreview: notePreview(r.note), noteEditedAt: null, speakers, noteStyle: style, status: "DONE", statusMessage: null,
   });
   log(id, "완료");
+  await coolQwenQuietly(id);
 }
 
 export async function markFailed(store: MeetingStore, id: string, message: string) {
   console.error(`[pipeline] ${id} 실패:`, message);
   await store.update(id, { status: "FAILED", statusMessage: message });
+  await coolQwenQuietly(id);
 }
 
 async function probeFromS3(m: Meeting) {
