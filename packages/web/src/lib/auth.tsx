@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AuthProvider, useAuth } from "react-oidc-context";
 import { WebStorageStateStore } from "oidc-client-ts";
 import { setTokenGetter } from "./api";
@@ -57,9 +57,26 @@ function CognitoBridge({ config, children }: { config: AppConfig; children: Reac
   const auth = useAuth();
   // 자식(App)의 effect 가 부모 effect 보다 먼저 실행되므로 렌더 중에 즉시 등록한다
   setTokenGetter(() => auth.user?.id_token);
+
+  // 저장된 세션이 만료(id_token 1시간)됐어도 refresh_token(30일) 이 남아 있으면 로그인 화면 대신 조용히 갱신한다.
+  // react-oidc-context 는 만료된 사용자를 anonymous 로만 보고 자동 갱신 타이머를 걸지 않으므로 여기서 한 번 직접 호출.
+  const triedRenew = useRef(false);
+  const [renewing, setRenewing] = useState(false);
+  const [renewFailed, setRenewFailed] = useState(false);
+  useEffect(() => {
+    if (auth.isLoading || auth.isAuthenticated || auth.activeNavigator || triedRenew.current) return;
+    if (!auth.user?.refresh_token) return;
+    triedRenew.current = true;
+    setRenewing(true);
+    auth.signinSilent()
+      .catch((e: unknown) => { console.warn("[auth] refresh_token 갱신 실패, 로그인 필요:", e); setRenewFailed(true); })
+      .finally(() => setRenewing(false));
+  }, [auth]);
+
   const state: AuthState = {
     enabled: true,
-    status: auth.isLoading ? "loading" : auth.error ? "error" : auth.isAuthenticated ? "authenticated" : "anonymous",
+    // 조용한 갱신 실패(refresh_token 만료 등)는 오류가 아니라 평범한 로그인 화면으로
+    status: auth.isLoading || renewing ? "loading" : auth.isAuthenticated ? "authenticated" : auth.error && !renewFailed ? "error" : "anonymous",
     error: auth.error?.message,
     email: auth.user?.profile.email,
     accessToken: auth.user?.access_token,
