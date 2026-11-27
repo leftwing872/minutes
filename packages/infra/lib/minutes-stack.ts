@@ -134,12 +134,28 @@ export class MinutesStack extends Stack {
       resources: ["*"],
       conditions: { StringEquals: { "application-autoscaling:service-namespace": "sagemaker", "application-autoscaling:scalable-dimension": "sagemaker:variant:DesiredInstanceCount" } },
     });
+    // RegisterScalableTarget 은 호출자가 아래 권한을 가졌는지 검증하므로(없으면 ValidationException) 함께 부여
+    const qwenScalingVerifyPolicies = [
+      new iam.PolicyStatement({
+        actions: ["sagemaker:DescribeEndpoint", "sagemaker:DescribeEndpointConfig", "sagemaker:UpdateEndpointWeightsAndCapacities"],
+        resources: [
+          `arn:aws:sagemaker:${this.region}:${this.account}:endpoint/${props.qwenEndpointName}`,
+          `arn:aws:sagemaker:${this.region}:${this.account}:endpoint-config/*`,
+        ],
+      }),
+      new iam.PolicyStatement({
+        actions: ["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms"],
+        resources: [`arn:aws:cloudwatch:${this.region}:${this.account}:alarm:TargetTracking-endpoint/${props.qwenEndpointName}/*`],
+      }),
+      new iam.PolicyStatement({ actions: ["cloudwatch:DescribeAlarms"], resources: ["*"] }),
+    ];
+    const grantQwenScaling = (f: lambda.Function) => { f.addToRolePolicy(qwenScalingPolicy); qwenScalingVerifyPolicies.forEach((st) => f.addToRolePolicy(st)); };
     if (props.qwenEndpointName) {
       pipelineFn.addToRolePolicy(new iam.PolicyStatement({
         actions: ["sagemaker:InvokeEndpointAsync"],
         resources: [`arn:aws:sagemaker:${this.region}:${this.account}:endpoint/${props.qwenEndpointName}`],
       }));
-      pipelineFn.addToRolePolicy(qwenScalingPolicy);
+      grantQwenScaling(pipelineFn);
     }
 
     const invoke = (id: string, step: string, extraPayload: Record<string, unknown> = {}, resultPath: string = sfn.JsonPath.DISCARD) =>
@@ -205,7 +221,7 @@ export class MinutesStack extends Stack {
     data.grantReadWrite(apiFn);
     table.grantReadWriteData(apiFn);
     stateMachine.grantStartExecution(apiFn);
-    if (props.qwenEndpointName) apiFn.addToRolePolicy(qwenScalingPolicy);
+    if (props.qwenEndpointName) grantQwenScaling(apiFn);
     apiFn.addToRolePolicy(new iam.PolicyStatement({
       actions: ["cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup", "cognito-idp:AdminCreateUser", "cognito-idp:AdminSetUserPassword",
         "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminDeleteUser", "cognito-idp:AdminGetUser"],
