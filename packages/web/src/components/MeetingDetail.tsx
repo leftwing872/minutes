@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from "react";
-import type { Meeting, Turns, TimeSource, NoteStyle } from "@minutes/shared";
+import type { Meeting, Turns, TimeSource, NoteStyle, Group } from "@minutes/shared";
 import type { Session } from "../lib/api";
 import { api, ApiError } from "../lib/api";
 import { fmtDateTime, fmtDuration, isoToLocalInput, localInputToIso } from "../lib/time";
@@ -16,9 +16,9 @@ const TIME_SOURCE: Record<TimeSource, [string, string]> = {
   upload: ["업로드 시각 추정", "업로드 시각에서 역산한 추정치"],
 };
 
-type Props = { meeting: Meeting; session: Session; onChanged: () => void; onClose: () => void };
+type Props = { meeting: Meeting; session: Session; groups: Group[]; onChanged: () => void; onClose: () => void };
 
-export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, onChanged, onClose }: Props) {
+export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, groups, onChanged, onClose }: Props) {
   const [tab, setTab] = useState<"note" | "transcript">("note");
   const [note, setNote] = useState<string | undefined>();
   const [turns, setTurns] = useState<Turns | undefined>();
@@ -119,6 +119,19 @@ export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, 
         {m.attendees.length > 0 && <div className="meta">참석자: {m.attendees.join(", ")}</div>}
         {m.purpose && <div className="meta purpose">배경·목적: {m.purpose}</div>}
         <div className="meta">올린 사람: {m.ownerName}</div>
+        {(canEdit && m.ownerSub === session.user.sub) ? (
+          <div className="meta group-row">
+            <span>그룹:</span>
+            <select aria-label="그룹" value={m.groupId ?? ""} disabled={busy}
+              onChange={(e) => run(async () => { await api.update(m.meetingId, { groupId: e.target.value || null }); onChanged(); })}>
+              <option value="">미분류</option>
+              {groups.map((g) => <option key={g.groupId} value={g.groupId}>📁 {g.name}</option>)}
+            </select>
+            {groups.length === 0 && <span className="muted small">왼쪽 목록의 "그룹 관리"에서 그룹을 만들 수 있습니다.</span>}
+          </div>
+        ) : m.groupId && groups.some((g) => g.groupId === m.groupId) ? (
+          <div className="meta">그룹: 📁 {groups.find((g) => g.groupId === m.groupId)!.name}</div>
+        ) : null}
         <div className="meta scope-row">
           {m.teamIds.length === 0
             ? <span className="scope private" title="나만 볼 수 있습니다">🔒 나만 보기</span>

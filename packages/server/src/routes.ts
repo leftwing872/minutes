@@ -1,10 +1,10 @@
 import { Hono, type MiddlewareHandler } from "hono";
 import { randomUUID } from "node:crypto";
 import {
-  CreateUploadRequest, UpdateMeetingRequest, RenameSpeakersRequest, RegenerateNoteRequest, InviteUserRequest,
+  CreateUploadRequest, UpdateMeetingRequest, RenameSpeakersRequest, RegenerateNoteRequest, InviteUserRequest, GroupRequest,
   type Meeting, type SessionUser, type Turns,
 } from "@minutes/shared";
-import type { MeetingStore, TeamStore, UserDirectory, PipelineStarter } from "./store/types.js";
+import type { MeetingStore, TeamStore, UserDirectory, PipelineStarter, GroupStore } from "./store/types.js";
 import { visibleTo } from "./store/types.js";
 import { keys, presignPut, presignGet, headObject, getJson, getText, putText, deletePrefix } from "./aws.js";
 import { notePreview } from "./pipeline/summarize.js";
@@ -12,7 +12,7 @@ import { requireAdmin, type AuthEnv } from "./auth.js";
 import { warmQwen, warmSupported } from "./pipeline/warm.js";
 
 export type Deps = {
-  meetings: MeetingStore; teams: TeamStore; users: UserDirectory; pipeline: PipelineStarter;
+  meetings: MeetingStore; teams: TeamStore; groups: GroupStore; users: UserDirectory; pipeline: PipelineStarter;
   auth: MiddlewareHandler<AuthEnv>; qwenEnabled: boolean;
 };
 
@@ -92,14 +92,46 @@ export function buildApi(d: Deps) {
     const body = UpdateMeetingRequest.safeParse(await c.req.json());
     if (!body.success) return c.json({ error: body.error.flatten() }, 400);
     const p = body.data;
+    if (p.groupId) {
+      // 그룹은 회의 소유자 기준 (관리자가 남의 회의를 편집해도 소유자의 그룹만 허용)
+      if (!(await d.groups.get(m.ownerSub, p.groupId))) return c.json({ error: "그룹을 찾을 수 없습니다." }, 404);
+    }
     await d.meetings.update(m.meetingId, {
       ...(p.title !== undefined ? { title: p.title.trim() } : {}),
       ...(p.startUtc !== undefined ? { startUtc: p.startUtc, timeSource: "manual" } : {}),
       ...(p.attendees !== undefined ? { attendees: p.attendees } : {}),
       ...(p.purpose !== undefined ? { purpose: p.purpose.trim() } : {}),
       ...(p.teamIds !== undefined ? { teamIds: p.teamIds } : {}),
+      ...(p.groupId !== undefined ? { groupId: p.groupId } : {}),
     });
     return c.json(await d.meetings.get(m.meetingId));
+  });
+
+  // ---------- 그룹(폴더): 만든 사용자만 보고 쓴다 ----------
+  api.get("/groups", async (c) => c.json(await d.groups.list(c.get("user").sub)));
+  api.post("/groups", async (c) => {
+    const body = GroupRequest.safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: "그룹 이름을 입력해 주세요." }, 400);
+    const g = { groupId: randomUUID(), ownerSub: c.get("user").sub, name: body.data.name, createdAt: new Date().toISOString() };
+    await d.groups.insert(g);
+    return c.json(g, 201);
+  });
+  api.patch("/groups/:id", async (c) => {
+    const u = c.get("user");
+    const body = GroupRequest.safeParse(await c.req.json());
+    if (!body.success) return c.json({ error: "그룹 이름을 입력해 주세요." }, 400);
+    if (!(await d.groups.get(u.sub, c.req.param("id")))) return c.json({ error: "그룹을 찾을 수 없습니다." }, 404);
+    await d.groups.rename(u.sub, c.req.param("id"), body.data.name);
+    return c.json(await d.groups.get(u.sub, c.req.param("id")));
+  });
+  api.delete("/groups/:id", async (c) => {
+    const u = c.get("user"), id = c.req.param("id");
+    if (!(await d.groups.get(u.sub, id))) return c.json({ error: "그룹을 찾을 수 없습니다." }, 404);
+    // 소속 회의는 미분류로 되돌린다 (회의 자체는 유지)
+    const mine = (await d.meetings.listRange("1970-01-01T00:00:00Z", "2999-01-01T00:00:00Z")).filter((m) => m.groupId === id && m.ownerSub === u.sub);
+    for (const m of mine) await d.meetings.update(m.meetingId, { groupId: null });
+    await d.groups.delete(u.sub, id);
+    return c.json({ ok: true, ungrouped: mine.length });
   });
 
   api.delete("/meetings/:id", async (c) => {

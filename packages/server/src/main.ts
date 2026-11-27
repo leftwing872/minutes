@@ -6,7 +6,7 @@ import { logger } from "hono/logger";
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
-import { Db, SqliteMeetingStore, SqliteTeamStore, SqliteUserDirectory } from "./store/sqlite.js";
+import { Db, SqliteMeetingStore, SqliteTeamStore, SqliteGroupStore, SqliteUserDirectory } from "./store/sqlite.js";
 import { LocalPipelineRunner } from "./pipeline/runner.js";
 import { buildApi } from "./routes.js";
 import { seedDevUser, devAuth } from "./auth.js";
@@ -22,7 +22,7 @@ const app = new Hono();
 app.use("*", logger());
 app.use("/api/*", cors({ origin: config.webOrigin }));
 app.route("/api", buildApi({
-  meetings, teams: new SqliteTeamStore(db), users: new SqliteUserDirectory(db), pipeline: runner,
+  meetings, teams: new SqliteTeamStore(db), groups: new SqliteGroupStore(db), users: new SqliteUserDirectory(db), pipeline: runner,
   auth: devAuth(db), qwenEnabled: config.qwen.mode !== "off",
 }));
 app.onError((e, c) => { console.error(e); return c.json({ error: e.message }, 500); });

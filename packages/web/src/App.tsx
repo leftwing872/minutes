@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Meeting } from "@minutes/shared";
+import type { Meeting, Group } from "@minutes/shared";
 import { isTerminal } from "@minutes/shared";
 import { api, type Session } from "./lib/api";
 import { useAppAuth } from "./lib/auth";
@@ -8,7 +8,9 @@ import { Capture } from "./components/Capture";
 import { PendingRecordings } from "./components/PendingRecordings";
 import { LiveTranscript } from "./components/LiveTranscript";
 import { CalendarDrawer, type CalView } from "./components/Calendar";
-import { MeetingList } from "./components/MeetingList";
+import { MeetingList, matchesGroup } from "./components/MeetingList";
+import { GroupManager } from "./components/GroupManager";
+import { MeetingTable } from "./components/MeetingTable";
 import { MeetingDetail } from "./components/MeetingDetail";
 import { AdminPanel } from "./components/AdminPanel";
 import { PasswordModal } from "./components/PasswordModal";
@@ -39,7 +41,9 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState(0);
   const [activeSessionId, setActiveSessionId] = useState<string | undefined>();
-  const [adminOpen, setAdminOpen] = useState(false), [menuOpen, setMenuOpen] = useState(false), [pwOpen, setPwOpen] = useState(false), [calOpen, setCalOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false), [menuOpen, setMenuOpen] = useState(false), [pwOpen, setPwOpen] = useState(false), [calOpen, setCalOpen] = useState(false), [listOpen, setListOpen] = useState(false), [groupsOpen, setGroupsOpen] = useState(false);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [groupFilter, setGroupFilter] = useState("");
   const [view, setView] = useState<CalView>("week");
   const [anchor, setAnchor] = useState(todayKey());
   const meetingsRef = useRef(meetings);
@@ -54,11 +58,17 @@ export function App() {
     finally { setLoading(false); }
   }, []);
 
+  const loadGroups = useCallback(async () => {
+    try { setGroups(await api.groups()); } catch (e: any) { setError(e.message); }
+  }, []);
   useEffect(() => {
     if (!ready) return;
     api.session().then(setSession).catch((e) => setAuthError(e.message));
     loadMeetings();
-  }, [loadMeetings, ready]);
+    loadGroups();
+  }, [loadMeetings, loadGroups, ready]);
+  // 그룹 필터가 적용된 회의 (사이드바·캘린더)
+  const shown = useMemo(() => (groupFilter ? meetings.filter((m) => matchesGroup(m, groupFilter)) : meetings), [meetings, groupFilter]);
 
   const hasActive = meetings.some((m) => !isTerminal(m.status));
   useEffect(() => {
@@ -74,10 +84,10 @@ export function App() {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (pwOpen) setPwOpen(false); else if (adminOpen) setAdminOpen(false); else if (menuOpen) setMenuOpen(false); else if (calOpen) setCalOpen(false);
+      if (groupsOpen) setGroupsOpen(false); else if (pwOpen) setPwOpen(false); else if (adminOpen) setAdminOpen(false); else if (menuOpen) setMenuOpen(false); else if (calOpen) setCalOpen(false);
     };
     window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
-  }, [pwOpen, adminOpen, menuOpen, calOpen]);
+  }, [groupsOpen, pwOpen, adminOpen, menuOpen, calOpen]);
 
   const onCreated = () => { setSelectedId(undefined); setAdminOpen(false); loadMeetings(); };
   const toggleCal = () => {
@@ -107,6 +117,7 @@ export function App() {
         <Capture anchorDay={anchor} teams={session.user.teams} defaultTeamIds={teamIds.slice(0, 1)} onError={setError} onCreated={onCreated}
           onRecordingChange={setActiveSessionId} onPendingChange={() => setPendingKey((k) => k + 1)} />
         <div className="topbar-right">
+          <button className={`ghost ${listOpen ? "on" : ""}`} title="전체 회의를 표로 보기" onClick={() => { setListOpen((v) => !v); setAdminOpen(false); }}>목록</button>
           <button className={`ghost ${calOpen ? "on" : ""}`} title="날짜로 찾아보기" onClick={toggleCal}>캘린더</button>
           <div className="menu-wrap">
             <button className="ghost icon" aria-label="메뉴" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>⋯</button>
@@ -131,15 +142,19 @@ export function App() {
       {error && <div className="alert error"><span>{error}</span><button className="ghost small" onClick={() => setError(null)}>닫기</button></div>}
       <LiveTranscript />
       <PendingRecordings reloadKey={pendingKey} activeSessionId={activeSessionId} onCreated={onCreated} />
-      {calOpen && <CalendarDrawer view={view} anchor={anchor} meetings={meetings} selectedId={selectedId} onView={setView} onAnchor={setAnchor} onSelect={setSelectedId} onClose={() => setCalOpen(false)} />}
+      {calOpen && <CalendarDrawer view={view} anchor={anchor} meetings={shown} selectedId={selectedId} onView={setView} onAnchor={setAnchor} onSelect={setSelectedId} onClose={() => setCalOpen(false)} />}
 
-      <div className="main">
-        <MeetingList meetings={meetings} selectedId={selectedId} query={query} onQueryChange={setQuery} onSelect={(id) => { setSelectedId(id); setAdminOpen(false); }} />
+      <div className={`main ${listOpen ? "list-mode" : ""}`}>
+        {!listOpen && <MeetingList meetings={shown} groups={groups} groupFilter={groupFilter} selectedId={selectedId} query={query} onQueryChange={setQuery}
+          onGroupFilter={setGroupFilter} onManageGroups={() => setGroupsOpen(true)} onSelect={(id) => { setSelectedId(id); setAdminOpen(false); }} />}
         <section className="reader">
-          {adminOpen ? (
+          {listOpen ? (
+            <MeetingTable recent={meetings} groups={groups} groupFilter={groupFilter} selectedId={selectedId} onGroupFilter={setGroupFilter}
+              onSelect={(id) => { setSelectedId(id); setListOpen(false); }} onClose={() => setListOpen(false)} />
+          ) : adminOpen ? (
             <AdminPanel currentUsername={session.user.username} teams={session.teams} onBack={() => setAdminOpen(false)} onChanged={loadMeetings} />
           ) : selected ? (
-            <MeetingDetail meeting={selected} session={session} onChanged={loadMeetings} onClose={() => setSelectedId(undefined)} />
+            <MeetingDetail meeting={selected} session={session} groups={groups} onChanged={loadMeetings} onClose={() => setSelectedId(undefined)} />
           ) : loading ? (
             <div className="empty">불러오는 중…</div>
           ) : (
@@ -152,6 +167,7 @@ export function App() {
         </section>
       </div>
       {pwOpen && <PasswordModal onClose={() => setPwOpen(false)} />}
+      {groupsOpen && <GroupManager groups={groups} meetings={meetings} onChanged={async () => { await loadGroups(); await loadMeetings(); }} onClose={() => setGroupsOpen(false)} />}
     </div>
   );
 }

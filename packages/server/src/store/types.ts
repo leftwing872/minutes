@@ -1,7 +1,7 @@
-import type { Meeting, Team, AdminUser, SessionUser } from "@minutes/shared";
+import type { Meeting, Team, AdminUser, SessionUser, Group } from "@minutes/shared";
 
 export type MeetingPatch = Partial<
-  Pick<Meeting, "title" | "startUtc" | "durationSec" | "timeSource" | "attendees" | "purpose" | "noteStyle" | "teamIds" | "status"
+  Pick<Meeting, "title" | "startUtc" | "durationSec" | "timeSource" | "attendees" | "purpose" | "noteStyle" | "teamIds" | "groupId" | "status"
     | "statusMessage" | "bytes" | "notePreview" | "noteEditedAt" | "speakers" | "hasRefined">
 > & { transcribeJob?: string | null };
 
@@ -15,6 +15,15 @@ export interface MeetingStore {
   listInProgress(): Promise<Meeting[]>;
   update(id: string, patch: MeetingPatch): Promise<void>;
   delete(id: string): Promise<void>;
+}
+
+/** 사용자별 회의 그룹(폴더) */
+export interface GroupStore {
+  list(ownerSub: string): Promise<Group[]>;
+  get(ownerSub: string, groupId: string): Promise<Group | null>;
+  insert(g: Group): Promise<void>;
+  rename(ownerSub: string, groupId: string, name: string): Promise<void>;
+  delete(ownerSub: string, groupId: string): Promise<void>;
 }
 
 /** 팀과 사용자(sub)-팀 멤버십 */

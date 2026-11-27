@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
-import type { Meeting, Team, AdminUser } from "@minutes/shared";
+import type { Meeting, Team, AdminUser, Group } from "@minutes/shared";
 
 export type UserRow = {
   username: string;
@@ -30,6 +30,7 @@ export class Db {
     const cols = new Set((this.sql.prepare(`PRAGMA table_info(meetings)`).all() as { name: string }[]).map((c) => c.name));
     if (!cols.has("purpose")) this.sql.exec(`ALTER TABLE meetings ADD COLUMN purpose TEXT`);
     if (!cols.has("note_style")) this.sql.exec(`ALTER TABLE meetings ADD COLUMN note_style TEXT`);
+    if (!cols.has("group_id")) this.sql.exec(`ALTER TABLE meetings ADD COLUMN group_id TEXT`);
   }
 
   private createTables() {
@@ -59,6 +60,13 @@ export class Db {
       );
       CREATE INDEX IF NOT EXISTS idx_meetings_start ON meetings(start_utc);
       CREATE TABLE IF NOT EXISTS teams (team_id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS groups (
+        group_id TEXT PRIMARY KEY,
+        owner_sub TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_groups_owner ON groups(owner_sub);
       CREATE TABLE IF NOT EXISTS users (
         username TEXT PRIMARY KEY,
         sub TEXT NOT NULL UNIQUE,
@@ -90,6 +98,7 @@ export class Db {
       purpose: r.purpose ?? undefined,
       noteStyle: r.note_style ?? undefined,
       teamIds: JSON.parse(r.team_ids),
+      groupId: r.group_id ?? null,
       status: r.status,
       statusMessage: r.status_message ?? null,
       originalFilename: r.original_filename,
@@ -108,14 +117,15 @@ export class Db {
     this.sql
       .prepare(
         `INSERT INTO meetings (meeting_id, owner_sub, owner_name, title, start_utc, duration_sec, time_source,
-          attendees, purpose, note_style, team_ids, status, status_message, original_filename, content_type, bytes, note_preview,
+          attendees, purpose, note_style, team_ids, group_id, status, status_message, original_filename, content_type, bytes, note_preview,
           note_edited_at, speakers, has_refined, created_at, updated_at)
          VALUES (@meetingId, @ownerSub, @ownerName, @title, @startUtc, @durationSec, @timeSource,
-          @attendees, @purpose, @noteStyle, @teamIds, @status, @statusMessage, @originalFilename, @contentType, @bytes, @notePreview,
+          @attendees, @purpose, @noteStyle, @teamIds, @groupId, @status, @statusMessage, @originalFilename, @contentType, @bytes, @notePreview,
           @noteEditedAt, @speakers, @hasRefined, @createdAt, @updatedAt)`,
       )
       .run({
         ...m,
+        groupId: m.groupId ?? null,
         purpose: m.purpose ?? null,
         noteStyle: m.noteStyle ?? null,
         attendees: JSON.stringify(m.attendees),
@@ -155,7 +165,7 @@ export class Db {
     patch: Partial<
       Pick<
         Meeting,
-        | "title" | "startUtc" | "durationSec" | "timeSource" | "attendees" | "purpose" | "noteStyle" | "teamIds" | "status"
+        | "title" | "startUtc" | "durationSec" | "timeSource" | "attendees" | "purpose" | "noteStyle" | "teamIds" | "groupId" | "status"
         | "statusMessage" | "bytes" | "notePreview" | "noteEditedAt" | "speakers" | "hasRefined"
       >
     > & { transcribeJob?: string | null },
@@ -171,6 +181,7 @@ export class Db {
       purpose: ["purpose", (v) => v],
       noteStyle: ["note_style", (v) => v],
       teamIds: ["team_ids", (v) => JSON.stringify(v)],
+      groupId: ["group_id", (v) => v],
       status: ["status", (v) => v],
       statusMessage: ["status_message", (v) => v],
       bytes: ["bytes", (v) => v],
@@ -192,6 +203,23 @@ export class Db {
 
   deleteMeeting(id: string) {
     this.sql.prepare(`DELETE FROM meetings WHERE meeting_id = ?`).run(id);
+  }
+
+  // ---------- groups ----------
+  listGroups(ownerSub: string): Group[] {
+    return (this.sql.prepare(`SELECT group_id AS groupId, owner_sub AS ownerSub, name, created_at AS createdAt FROM groups WHERE owner_sub = ? ORDER BY name`).all(ownerSub) as Group[]);
+  }
+  getGroup(ownerSub: string, groupId: string): Group | null {
+    return (this.sql.prepare(`SELECT group_id AS groupId, owner_sub AS ownerSub, name, created_at AS createdAt FROM groups WHERE owner_sub = ? AND group_id = ?`).get(ownerSub, groupId) as Group | undefined) ?? null;
+  }
+  insertGroup(g: Group) {
+    this.sql.prepare(`INSERT INTO groups (group_id, owner_sub, name, created_at) VALUES (@groupId, @ownerSub, @name, @createdAt)`).run(g);
+  }
+  renameGroup(ownerSub: string, groupId: string, name: string) {
+    this.sql.prepare(`UPDATE groups SET name = ? WHERE owner_sub = ? AND group_id = ?`).run(name, ownerSub, groupId);
+  }
+  deleteGroup(ownerSub: string, groupId: string) {
+    this.sql.prepare(`DELETE FROM groups WHERE owner_sub = ? AND group_id = ?`).run(ownerSub, groupId);
   }
 
   // ---------- teams / users ----------
@@ -271,7 +299,7 @@ export class Db {
 
 
 // ---------- 인터페이스 어댑터 ----------
-import type { MeetingStore, TeamStore, UserDirectory, InviteResult, MeetingPatch } from "./types.js";
+import type { MeetingStore, TeamStore, UserDirectory, InviteResult, MeetingPatch, GroupStore } from "./types.js";
 import type { SessionUser } from "@minutes/shared";
 import { randomUUID } from "node:crypto";
 import { tempPassword } from "../users/password.js";
@@ -294,6 +322,15 @@ export class SqliteTeamStore implements TeamStore {
   async userTeams(sub: string) { return this.db.userTeams(sub); }
   async setMembership(sub: string, teamId: string, remove: boolean) { this.db.setMembership(sub, teamId, remove); }
   async removeUser(sub: string) { this.db.deleteUser(sub); }
+}
+
+export class SqliteGroupStore implements GroupStore {
+  constructor(private db: Db) {}
+  async list(ownerSub: string) { return this.db.listGroups(ownerSub); }
+  async get(ownerSub: string, groupId: string) { return this.db.getGroup(ownerSub, groupId); }
+  async insert(g: Group) { this.db.insertGroup(g); }
+  async rename(ownerSub: string, groupId: string, name: string) { this.db.renameGroup(ownerSub, groupId, name); }
+  async delete(ownerSub: string, groupId: string) { this.db.deleteGroup(ownerSub, groupId); }
 }
 
 /** 로컬 사용자 디렉터리: username === sub */

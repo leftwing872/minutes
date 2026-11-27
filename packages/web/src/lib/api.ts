@@ -1,6 +1,6 @@
 import type {
   Meeting, Turns, SessionUser, Team, CreateUploadRequest, CreateUploadResponse, UpdateMeetingRequest, AdminUser,
-  InviteUserRequest, NoteStyle,
+  InviteUserRequest, NoteStyle, Group, GroupRequest,
 } from "@minutes/shared";
 
 export class ApiError extends Error {
@@ -37,6 +37,10 @@ export type Session = { user: SessionUser; teams: Team[]; qwenEnabled: boolean }
 
 export const api = {
   session: () => request("/session").then(json<Session>),
+  groups: () => request("/groups").then(json<Group[]>),
+  createGroup: (body: GroupRequest) => request("/groups", { method: "POST", body }).then(json<Group>),
+  renameGroup: (id: string, body: GroupRequest) => request(`/groups/${encodeURIComponent(id)}`, { method: "PATCH", body }).then(json<Group>),
+  deleteGroup: (id: string) => request(`/groups/${encodeURIComponent(id)}`, { method: "DELETE" }),
   changePassword: (currentPassword: string, newPassword: string, accessToken?: string) =>
     request("/password", { method: "POST", body: { currentPassword, newPassword, accessToken } }),
   meetings: (fromUtc: string, toUtc: string) =>

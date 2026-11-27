@@ -1,13 +1,14 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand, DeleteCommand, BatchWriteCommand } from "@aws-sdk/lib-dynamodb";
-import type { Meeting, Team } from "@minutes/shared";
-import type { MeetingStore, TeamStore, MeetingPatch } from "./types.js";
+import type { Meeting, Team, Group } from "@minutes/shared";
+import type { MeetingStore, TeamStore, MeetingPatch, GroupStore } from "./types.js";
 
 /**
  * 단일 테이블 설계
  *  MEETING#<id>  / META            회의 (GSI1: PK="MEETINGS", SK=startUtc)
  *  TEAM#<id>     / META            팀
  *  USER#<sub>    / TEAM#<teamId>   멤버십 (GSI1: PK="TEAM#<id>", SK="USER#<sub>")
+ *  USER#<sub>    / GROUP#<groupId> 회의 그룹(폴더)
  *  MEETING#<id>  / JOB             Transcribe 작업명
  */
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
@@ -110,3 +111,30 @@ export class DynamoTeamStore implements TeamStore {
     for (const t of teams) await this.setMembership(sub, t.teamId, true);
   }
 }
+
+export class DynamoGroupStore implements GroupStore {
+  async list(ownerSub: string): Promise<Group[]> {
+    const r = await doc.send(new QueryCommand({
+      TableName: T(), KeyConditionExpression: "pk = :p AND begins_with(sk, :s)", ExpressionAttributeValues: { ":p": `USER#${ownerSub}`, ":s": "GROUP#" },
+    }));
+    return (r.Items ?? []).map(toGroup).sort((a, b) => a.name.localeCompare(b.name, "ko"));
+  }
+  async get(ownerSub: string, groupId: string): Promise<Group | null> {
+    const r = await doc.send(new GetCommand({ TableName: T(), Key: { pk: `USER#${ownerSub}`, sk: `GROUP#${groupId}` } }));
+    return r.Item ? toGroup(r.Item) : null;
+  }
+  async insert(g: Group) {
+    await doc.send(new PutCommand({ TableName: T(), Item: { pk: `USER#${g.ownerSub}`, sk: `GROUP#${g.groupId}`, ...g } }));
+  }
+  async rename(ownerSub: string, groupId: string, name: string) {
+    await doc.send(new UpdateCommand({
+      TableName: T(), Key: { pk: `USER#${ownerSub}`, sk: `GROUP#${groupId}` },
+      UpdateExpression: "SET #n = :n", ExpressionAttributeNames: { "#n": "name" }, ExpressionAttributeValues: { ":n": name },
+      ConditionExpression: "attribute_exists(pk)",
+    }));
+  }
+  async delete(ownerSub: string, groupId: string) {
+    await doc.send(new DeleteCommand({ TableName: T(), Key: { pk: `USER#${ownerSub}`, sk: `GROUP#${groupId}` } }));
+  }
+}
+const toGroup = (i: Record<string, unknown>): Group => ({ groupId: i.groupId as string, ownerSub: i.ownerSub as string, name: i.name as string, createdAt: i.createdAt as string });

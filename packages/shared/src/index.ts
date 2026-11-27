@@ -42,6 +42,8 @@ export const Meeting = z.object({
   /** 마지막으로 노트를 만든 형식. 없으면 길이에 따라 자동 */
   noteStyle: NoteStyle.optional(),
   teamIds: z.array(z.string()),
+  /** 소속 그룹(폴더). 소유자가 만든 그룹의 id. 없으면 미분류. 예전 레코드에는 없을 수 있음 */
+  groupId: z.string().nullable().optional(),
   status: MeetingStatus,
   statusMessage: z.string().nullable(),
   originalFilename: z.string(),
@@ -114,8 +116,21 @@ export const UpdateMeetingRequest = z.object({
   attendees: z.array(z.string()).optional(),
   purpose: z.string().optional(),
   teamIds: z.array(z.string()).optional(),
+  /** null 이면 그룹 해제 */
+  groupId: z.string().nullable().optional(),
 });
 export type UpdateMeetingRequest = z.infer<typeof UpdateMeetingRequest>;
+
+/** 회의 그룹(폴더). 만든 사용자만 보고 쓴다 */
+export const Group = z.object({
+  groupId: z.string(),
+  ownerSub: z.string(),
+  name: z.string(),
+  createdAt: z.string(),
+});
+export type Group = z.infer<typeof Group>;
+export const GroupRequest = z.object({ name: z.string().trim().min(1).max(60) });
+export type GroupRequest = z.infer<typeof GroupRequest>;
 
 export const RegenerateNoteRequest = z.object({ style: NoteStyle.optional() });
 export type RegenerateNoteRequest = z.infer<typeof RegenerateNoteRequest>;
