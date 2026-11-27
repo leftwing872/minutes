@@ -53,7 +53,7 @@ flowchart TB
 
     subgraph AI["AI 서비스"]
         TR["Amazon Transcribe<br/>화자 분리"]
-        QW["SageMaker 비동기 엔드포인트<br/>Qwen3-ASR-1.7B · g5.xlarge · 0↔1"]
+        QW["SageMaker 비동기 엔드포인트<br/>Qwen3-ASR-1.7B · g6/g5 폴백 풀 · 0↔1"]
         BR["Amazon Bedrock<br/>Claude Sonnet 4.6"]
     end
 
@@ -161,7 +161,7 @@ S3 버킷 CORS에 브라우저 origin(`http://localhost:5173`)의 `PUT` 허용�
 `QWEN_MODE` 가 `off` 면 REFINING 단계는 건너뛰고 Transcribe 결과로 바로 노트를 만든다. 두 가지 호스팅 방식을 지원한다.
 
 **(배포) SageMaker 비동기 엔드포인트 — `packages/qwen-asr` + `MinutesQwen` 스택**
-`pytorch/pytorch` 베이스에 `qwen-asr` 와 모델 가중치(`Qwen/Qwen3-ASR-1.7B`)를 넣은 컨테이너를 `ml.g5.xlarge` 비동기 엔드포인트로 올린다. 요청이 없으면 **0대로 축소**되고 큐에 요청이 쌓이면 1대 기동(콜드스타트 5~10분). 파이프라인은 오디오를 조각내 S3에 올리고 `InvokeEndpointAsync` 로 큐에 넣은 뒤 Step Functions 가 1분 간격으로 결과를 확인한다. 참석자 이름은 `CustomAttributes` 의 `context` 로 전달해 고유명사 인식에 활용한다.
+`pytorch/pytorch` 베이스에 `qwen-asr` 와 모델 가중치(`Qwen/Qwen3-ASR-1.7B`)를 넣은 컨테이너를 비동기 엔드포인트로 올린다. 인스턴스는 `cdk.json` 의 `qwenInstanceTypes` 우선순위 목록(기본 g6.xlarge → g5.xlarge → g6.2xlarge → g5.2xlarge → g6e.xlarge)을 SageMaker InstancePools 로 넣어, 특정 타입이 품절(InsufficientInstanceCapacity)이면 다음 타입으로 폴백한다. 요청이 없으면 **0대로 축소**되고 큐에 요청이 쌓이면 1대 기동(콜드스타트 5~10분). 파이프라인은 오디오를 조각내 S3에 올리고 `InvokeEndpointAsync` 로 큐에 넣은 뒤 Step Functions 가 1분 간격으로 결과를 확인한다. 참석자 이름은 `CustomAttributes` 의 `context` 로 전달해 고유명사 인식에 활용한다.
 
 주의: SageMaker `ml.g5` 호스트의 NVIDIA 드라이버는 CUDA 11.4 까지만 지원하므로 베이스 이미지는 **cu118 빌드**(`pytorch/pytorch:2.6.0-cuda11.8-cudnn9-runtime`)를 써야 한다. cu12 빌드는 "driver too old" 로 GPU 초기화에 실패해 CPU 로 떨어지고(240초 조각당 ~8분), Dockerfile 이 빌드 시점에 이를 검사한다. 컨테이너가 추론을 직렬화하므로 `maxConcurrentInvocationsPerInstance` 는 1 이고, 실패한 조각은 `checkQwen` 이 최대 3회 다시 큐에 넣는다.
 
@@ -169,6 +169,9 @@ S3 버킷 CORS에 브라우저 origin(`http://localhost:5173`)의 `PUT` 허용�
 # 메인 스택 배포 후 (dataBucketName 출력값을 cdk.json 컨텍스트에 기록)
 cd packages/infra && npx cdk deploy MinutesQwen   # 이미지 빌드/푸시 포함, 수십 분
 npx cdk deploy Minutes                            # qwenEndpointName 컨텍스트로 파이프라인에 연결
+# 인스턴스 타입 교체: SageMaker 가 스케일 타겟 등록 상태의 타입 변경을 거부하므로 2단계
+#   npx cdk deploy MinutesQwen -c qwenScaling=false -c qwenInstanceTypes=<기존 목록>   # 오토스케일 타겟만 해제 (타입은 그대로)
+#   npx cdk deploy MinutesQwen                        # (cdk.json qwenInstanceTypes 변경 후) 타입 교체 + 재등록
 ```
 
 **(로컬/테스트) OpenAI 호환 HTTP — `QWEN_ASR_URL`**

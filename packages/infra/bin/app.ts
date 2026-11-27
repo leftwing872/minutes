@@ -12,7 +12,8 @@ if (qwenEndpointName && dataBucketName) {
   new QwenStack(app, "MinutesQwen", {
     env, description: "미팅 노트: Qwen3-ASR SageMaker 비동기 엔드포인트 (0↔1 오토스케일)",
     dataBucketName, endpointName: qwenEndpointName,
-    instanceType: app.node.tryGetContext("qwenInstanceType") ?? "ml.g5.xlarge",
+    instanceTypes: String(app.node.tryGetContext("qwenInstanceTypes") ?? "ml.g6.xlarge,ml.g5.xlarge").split(",").map((s) => s.trim()).filter(Boolean),
+    autoscaling: app.node.tryGetContext("qwenScaling") !== "false",
   });
 }
 

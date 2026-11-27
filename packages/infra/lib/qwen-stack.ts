@@ -15,7 +15,11 @@ export interface QwenStackProps extends StackProps {
   /** 메인 스택의 데이터 버킷 (오디오 조각 입력 / 결과 출력) */
   dataBucketName: string;
   endpointName: string;
-  instanceType: string;
+  /** 인스턴스 타입 우선순위 목록(최대 5). 용량 부족이면 다음 타입으로 폴백 (SageMaker InstancePools) */
+  instanceTypes: string[];
+  /** false 면 0↔1 오토스케일 타겟을 만들지 않음. SageMaker 는 스케일 타겟이 등록된 변형의 인스턴스 타입 변경을 거부하므로,
+   *  타입 교체는 `-c qwenScaling=false` 로 한 번 배포(타겟 해제) → 플래그 없이 다시 배포(타입 변경 + 재등록) 2단계로 한다. */
+  autoscaling?: boolean;
 }
 
 /**
@@ -53,7 +57,10 @@ export class QwenStack extends Stack {
     const variantName = "AllTraffic";
     const endpointConfig = new sagemaker.CfnEndpointConfig(this, "EndpointConfig", {
       productionVariants: [{
-        variantName, modelName: model.attrModelName, instanceType: props.instanceType, initialInstanceCount: 1,
+        variantName, modelName: model.attrModelName, initialInstanceCount: 1,
+        // 특정 GPU 타입(g5.xlarge 등)이 아침 시간대에 자주 품절되므로 우선순위 폴백 풀로 구성
+        instancePools: props.instanceTypes.map((instanceType, i) => ({ instanceType, priority: i + 1 })),
+        variantInstanceProvisionTimeoutInSeconds: 900, // 모든 풀이 실패했을 때 용량 대기 상한
         containerStartupHealthCheckTimeoutInSeconds: 1800,
       }],
       asyncInferenceConfig: {
@@ -64,9 +71,17 @@ export class QwenStack extends Stack {
     const endpoint = new sagemaker.CfnEndpoint(this, "Endpoint", { endpointName: props.endpointName, endpointConfigName: endpointConfig.attrEndpointConfigName });
 
     // ---------- 0 ↔ 1 오토스케일 ----------
+    if (props.autoscaling !== false) this.addAutoscaling(endpoint, props.endpointName, variantName);
+
+    new CfnOutput(this, "EndpointName", { value: props.endpointName });
+    new CfnOutput(this, "EndpointArn", { value: endpoint.ref });
+    new CfnOutput(this, "ImageUri", { value: image.imageUri });
+  }
+
+  private addAutoscaling(endpoint: sagemaker.CfnEndpoint, endpointName: string, variantName: string) {
     const target = new appscaling.ScalableTarget(this, "ScalableTarget", {
       serviceNamespace: appscaling.ServiceNamespace.SAGEMAKER,
-      resourceId: `endpoint/${props.endpointName}/variant/${variantName}`,
+      resourceId: `endpoint/${endpointName}/variant/${variantName}`,
       scalableDimension: "sagemaker:variant:DesiredInstanceCount",
       minCapacity: 0, maxCapacity: 1,
     });
@@ -75,7 +90,7 @@ export class QwenStack extends Stack {
     target.scaleToTrackMetric("Backlog", {
       customMetric: new cloudwatch.Metric({
         namespace: "AWS/SageMaker", metricName: "ApproximateBacklogSizePerInstance",
-        dimensionsMap: { EndpointName: props.endpointName }, statistic: "Average", period: Duration.minutes(1),
+        dimensionsMap: { EndpointName: endpointName }, statistic: "Average", period: Duration.minutes(1),
       }),
       targetValue: 3, scaleInCooldown: Duration.minutes(10), scaleOutCooldown: Duration.minutes(1),
     });
@@ -83,16 +98,11 @@ export class QwenStack extends Stack {
     target.scaleOnMetric("ColdStart", {
       metric: new cloudwatch.Metric({
         namespace: "AWS/SageMaker", metricName: "HasBacklogWithoutCapacity",
-        dimensionsMap: { EndpointName: props.endpointName }, statistic: "Average", period: Duration.minutes(1),
+        dimensionsMap: { EndpointName: endpointName }, statistic: "Average", period: Duration.minutes(1),
       }),
       adjustmentType: appscaling.AdjustmentType.CHANGE_IN_CAPACITY,
       scalingSteps: [{ lower: 0, upper: 1, change: 0 }, { lower: 1, change: 1 }],
       cooldown: Duration.minutes(5), evaluationPeriods: 1, datapointsToAlarm: 1,
     });
-
-
-    new CfnOutput(this, "EndpointName", { value: props.endpointName });
-    new CfnOutput(this, "EndpointArn", { value: endpoint.ref });
-    new CfnOutput(this, "ImageUri", { value: image.imageUri });
   }
 }
