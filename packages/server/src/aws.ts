@@ -48,57 +48,63 @@ export async function presignGet(key: string, filename?: string) {
   );
 }
 
-export async function headObject(key: string) {
-  try {
-    const r = await s3.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }));
-    return { bytes: r.ContentLength ?? 0, contentType: r.ContentType ?? "" };
-  } catch (e: any) {
-    if (e?.$metadata?.httpStatusCode === 404 || e?.name === "NotFound") return null;
-    throw e;
+/** 버킷 하나에 대한 S3 도우미 묶음 (데이터 버킷과 Qwen 전용 버킷이 리전이 다를 수 있어 팩토리로 만든다) */
+export function makeS3Store(bucket: string, region: string, client?: S3Client) {
+  const c = client ?? new S3Client({ region });
+  async function headObject(key: string) {
+    try {
+      const r = await c.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+      return { bytes: r.ContentLength ?? 0, contentType: r.ContentType ?? "" };
+    } catch (e: any) {
+      if (e?.$metadata?.httpStatusCode === 404 || e?.name === "NotFound") return null;
+      throw e;
+    }
   }
-}
-
-export async function putText(key: string, body: string, contentType = "text/plain; charset=utf-8") {
-  await s3.send(new PutObjectCommand({ Bucket: config.bucket, Key: key, Body: body, ContentType: contentType }));
-}
-
-export async function putBytes(key: string, body: Uint8Array, contentType: string) {
-  await s3.send(new PutObjectCommand({ Bucket: config.bucket, Key: key, Body: body, ContentType: contentType }));
-}
-
-export async function putJson(key: string, value: unknown) {
-  await putText(key, JSON.stringify(value), "application/json");
-}
-
-export async function getText(key: string): Promise<string | null> {
-  try {
-    const r = await s3.send(new GetObjectCommand({ Bucket: config.bucket, Key: key }));
-    return (await r.Body?.transformToString("utf-8")) ?? "";
-  } catch (e: any) {
-    if (e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404) return null;
-    throw e;
+  async function putText(key: string, body: string, contentType = "text/plain; charset=utf-8") {
+    await c.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }));
   }
+  async function putBytes(key: string, body: Uint8Array, contentType: string) {
+    await c.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }));
+  }
+  async function putJson(key: string, value: unknown) {
+    await putText(key, JSON.stringify(value), "application/json");
+  }
+  async function getText(key: string): Promise<string | null> {
+    try {
+      const r = await c.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      return (await r.Body?.transformToString("utf-8")) ?? "";
+    } catch (e: any) {
+      if (e?.name === "NoSuchKey" || e?.$metadata?.httpStatusCode === 404) return null;
+      throw e;
+    }
+  }
+  async function getJson<T>(key: string): Promise<T | null> {
+    const t = await getText(key);
+    return t === null ? null : (JSON.parse(t) as T);
+  }
+  async function getBytes(key: string): Promise<Uint8Array> {
+    const r = await c.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    return await r.Body!.transformToByteArray();
+  }
+  async function deletePrefix(prefix: string) {
+    const list = await c.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }));
+    const objs = (list.Contents ?? []).map((o) => ({ Key: o.Key! }));
+    if (objs.length) await c.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: objs } }));
+  }
+  const uri = (key: string) => `s3://${bucket}/${key}`;
+  return { bucket, region, client: c, headObject, putText, putBytes, putJson, getText, getJson, getBytes, deletePrefix, uri };
 }
 
-export async function getJson<T>(key: string): Promise<T | null> {
-  const t = await getText(key);
-  return t === null ? null : (JSON.parse(t) as T);
-}
+/** 데이터 버킷 (오디오·전사·노트·회의 메타) */
+const dataStore = makeS3Store(config.bucket, config.region, s3);
+export const { headObject, putText, putBytes, putJson, getText, getJson, getBytes, deletePrefix } = dataStore;
+export const s3Uri = dataStore.uri;
 
-export async function getBytes(key: string): Promise<Uint8Array> {
-  const r = await s3.send(new GetObjectCommand({ Bucket: config.bucket, Key: key }));
-  return await r.Body!.transformToByteArray();
-}
-
-export async function deletePrefix(prefix: string) {
-  const list = await s3.send(new ListObjectsV2Command({ Bucket: config.bucket, Prefix: prefix }));
-  const objs = (list.Contents ?? []).map((o) => ({ Key: o.Key! }));
-  if (objs.length) await s3.send(new DeleteObjectsCommand({ Bucket: config.bucket, Delete: { Objects: objs } }));
-}
-
-export function s3Uri(key: string) {
-  return `s3://${config.bucket}/${key}`;
-}
+/** Qwen 비동기 추론 입력(조각)·출력 버킷. 엔드포인트 리전이 메인과 같으면 데이터 버킷 그대로 */
+export const qwenStore =
+  config.qwen.bucket === config.bucket && config.qwen.region === config.region
+    ? dataStore
+    : makeS3Store(config.qwen.bucket, config.qwen.region);
 
 /** Bedrock Converse 호출 (텍스트) */
 export async function converse(system: string, user: string, opts: { maxTokens?: number; temperature?: number } = {}) {

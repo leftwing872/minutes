@@ -6,7 +6,7 @@
   "scripts": {
     "layer": "bash scripts/build-ffmpeg-layer.sh",
     "synth": "cdk synth",
-    "deploy": "cdk deploy --require-approval never",
+    "deploy": "BUILDX_NO_DEFAULT_ATTESTATIONS=1 cdk deploy --require-approval never",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

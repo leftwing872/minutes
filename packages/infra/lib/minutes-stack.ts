@@ -18,6 +18,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import * as cr from "aws-cdk-lib/custom-resources";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { qwenBucketName } from "./qwen-stack.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverSrc = path.resolve(here, "../../server/src");
@@ -29,6 +30,10 @@ export interface MinutesStackProps extends StackProps {
   qwenAsrUrl: string;
   /** SageMaker 비동기 엔드포인트 이름 (MinutesQwen 스택). 비면 정밀 전사 생략 */
   qwenEndpointName: string;
+  /** 평일 KST 예열 유지 시간대 "HH-HH" (MinutesQwen 의 예약 스케일링과 동일 값). 비면 없음 */
+  qwenWarmWindow?: string;
+  /** Qwen 엔드포인트 리전. 메인 리전과 다르면 조각 입출력은 minutes-qwen-<account>-<region> 버킷을 쓴다 */
+  qwenRegion?: string;
   bedrockModelId: string;
 }
 
@@ -88,6 +93,8 @@ export class MinutesStack extends Stack {
       compatibleRuntimes: [lambda.Runtime.NODEJS_22_X],
       description: "ffmpeg/ffprobe static (johnvansickle amd64)",
     });
+    const qwenRegion = props.qwenRegion || this.region;
+    const qwenBucket = props.qwenEndpointName && qwenRegion !== this.region ? qwenBucketName(this.account, qwenRegion) : undefined;
     const commonEnv = {
       S3_BUCKET: data.bucketName,
       TABLE_NAME: table.tableName,
@@ -96,6 +103,9 @@ export class MinutesStack extends Stack {
       QWEN_ASR_URL: props.qwenAsrUrl,
       QWEN_ENDPOINT_NAME: props.qwenEndpointName,
       QWEN_MODE: props.qwenEndpointName ? "sagemaker" : props.qwenAsrUrl ? "http" : "off",
+      QWEN_WARM_WINDOW: props.qwenWarmWindow ?? "",
+      QWEN_REGION: qwenRegion,
+      QWEN_BUCKET: qwenBucket ?? "",
       TRANSCRIBE_LANGUAGE: "ko-KR",
       NODE_OPTIONS: "--enable-source-maps",
     };
@@ -139,13 +149,14 @@ export class MinutesStack extends Stack {
       new iam.PolicyStatement({
         actions: ["sagemaker:DescribeEndpoint", "sagemaker:DescribeEndpointConfig", "sagemaker:UpdateEndpointWeightsAndCapacities"],
         resources: [
-          `arn:aws:sagemaker:${this.region}:${this.account}:endpoint/${props.qwenEndpointName}`,
-          `arn:aws:sagemaker:${this.region}:${this.account}:endpoint-config/*`,
+          `arn:aws:sagemaker:${qwenRegion}:${this.account}:endpoint/${props.qwenEndpointName}`,
+          `arn:aws:sagemaker:${qwenRegion}:${this.account}:endpoint-config/*`,
         ],
       }),
       new iam.PolicyStatement({
+        // Application Auto Scaling 의 사전 권한 검증은 리소스 없이 확인하므로 알람 ARN 패턴으로 제한하면 통과하지 못한다 (실측: 2026-12-01)
         actions: ["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms"],
-        resources: [`arn:aws:cloudwatch:${this.region}:${this.account}:alarm:TargetTracking-endpoint/${props.qwenEndpointName}/*`],
+        resources: ["*"],
       }),
       new iam.PolicyStatement({ actions: ["cloudwatch:DescribeAlarms"], resources: ["*"] }),
     ];
@@ -153,9 +164,16 @@ export class MinutesStack extends Stack {
     if (props.qwenEndpointName) {
       pipelineFn.addToRolePolicy(new iam.PolicyStatement({
         actions: ["sagemaker:InvokeEndpointAsync"],
-        resources: [`arn:aws:sagemaker:${this.region}:${this.account}:endpoint/${props.qwenEndpointName}`],
+        resources: [`arn:aws:sagemaker:${qwenRegion}:${this.account}:endpoint/${props.qwenEndpointName}`],
       }));
       grantQwenScaling(pipelineFn);
+      // 다른 리전의 Qwen 전용 버킷: 조각 업로드 + 결과/실패 읽기 (버킷은 MinutesQwen 스택이 만든다)
+      if (qwenBucket) {
+        pipelineFn.addToRolePolicy(new iam.PolicyStatement({
+          actions: ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:ListBucket"],
+          resources: [`arn:aws:s3:::${qwenBucket}`, `arn:aws:s3:::${qwenBucket}/*`],
+        }));
+      }
     }
 
     const invoke = (id: string, step: string, extraPayload: Record<string, unknown> = {}, resultPath: string = sfn.JsonPath.DISCARD) =>

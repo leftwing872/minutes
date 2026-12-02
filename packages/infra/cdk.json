@@ -7,6 +7,8 @@
     "qwenEndpointName": "minutes-qwen3-asr",
     "dataBucketName": "minutes-data666c94c7-ujvbe5hupoty",
     "qwenInstanceTypes": "ml.g6.xlarge,ml.g5.xlarge,ml.g6.2xlarge,ml.g5.2xlarge,ml.g6e.xlarge",
+    "qwenWarmWindow": "05-18",
+    "qwenRegion": "ap-northeast-2",
     "bedrockModelId": "us.anthropic.claude-sonnet-4-6",
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,

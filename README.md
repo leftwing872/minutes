@@ -53,7 +53,7 @@ flowchart TB
 
     subgraph AI["AI 서비스"]
         TR["Amazon Transcribe<br/>화자 분리"]
-        QW["SageMaker 비동기 엔드포인트<br/>Qwen3-ASR-1.7B · g6/g5 폴백 풀 · 0↔1"]
+        QW["SageMaker 비동기 엔드포인트 (서울)<br/>Qwen3-ASR-1.7B · g6/g5 폴백 풀 · 0↔1<br/>평일 05~18시 KST 1대 유지"]
         BR["Amazon Bedrock<br/>Claude Sonnet 4.6"]
     end
 
@@ -161,17 +161,22 @@ S3 버킷 CORS에 브라우저 origin(`http://localhost:5173`)의 `PUT` 허용�
 `QWEN_MODE` 가 `off` 면 REFINING 단계는 건너뛰고 Transcribe 결과로 바로 노트를 만든다. 두 가지 호스팅 방식을 지원한다.
 
 **(배포) SageMaker 비동기 엔드포인트 — `packages/qwen-asr` + `MinutesQwen` 스택**
-`pytorch/pytorch` 베이스에 `qwen-asr` 와 모델 가중치(`Qwen/Qwen3-ASR-1.7B`)를 넣은 컨테이너를 비동기 엔드포인트로 올린다. 인스턴스는 `cdk.json` 의 `qwenInstanceTypes` 우선순위 목록(기본 g6.xlarge → g5.xlarge → g6.2xlarge → g5.2xlarge → g6e.xlarge)을 SageMaker InstancePools 로 넣어, 특정 타입이 품절(InsufficientInstanceCapacity)이면 다음 타입으로 폴백한다. 요청이 없으면 **0대로 축소**되고 큐에 요청이 쌓이면 1대 기동(콜드스타트 5~10분). 파이프라인은 오디오를 조각내 S3에 올리고 `InvokeEndpointAsync` 로 큐에 넣은 뒤 Step Functions 가 1분 간격으로 결과를 확인한다. 참석자 이름은 `CustomAttributes` 의 `context` 로 전달해 고유명사 인식에 활용한다.
+`pytorch/pytorch` 베이스에 `qwen-asr` 와 모델 가중치(`Qwen/Qwen3-ASR-1.7B`)를 넣은 컨테이너를 비동기 엔드포인트로 올린다. 엔드포인트는 메인 스택과 **다른 리전**에 둘 수 있다(`cdk.json` `qwenRegion`, 기본 `ap-northeast-2`): us-east-1 은 g5/g6 소형 GPU 용량 부족(InsufficientInstanceCapacity)으로 아침마다 수 시간 대기하는 일이 잦았고 서울은 여유가 있어서다. 비동기 추론은 엔드포인트와 같은 리전의 S3 만 받으므로 리전이 다르면 Qwen 스택이 전용 버킷 `minutes-qwen-<account>-<region>`(7일 만료)을 만들고, 파이프라인은 조각 업로드·결과 읽기만 그 버킷을 쓴다(`QWEN_REGION`, `QWEN_BUCKET`). 회의 메타·qwen.json 은 그대로 데이터 버킷. 인스턴스는 `cdk.json` 의 `qwenInstanceTypes` 우선순위 목록(기본 g6.xlarge → g5.xlarge → g6.2xlarge → g5.2xlarge → g6e.xlarge)을 SageMaker InstancePools 로 넣어, 특정 타입이 품절(InsufficientInstanceCapacity)이면 다음 타입으로 폴백한다. 요청이 없으면 **0대로 축소**되고 큐에 요청이 쌓이면 1대 기동(콜드스타트 5~10분). 다만 아침 시간대에 GPU 용량을 못 잡아 수 시간 대기하는 일이 잦아, `cdk.json` 의 `qwenWarmWindow`(기본 `"05-18"`, 평일 KST) 동안은 예약 스케일링으로 **MinCapacity 1 을 유지**한다 — 한 번 잡은 인스턴스를 업무 시간 내내 붙들어 두는 방식이며, 녹음 시작 예열(`warm.ts`)과 파이프라인 종료 해제도 같은 창을 보고 Min 값을 정한다(`QWEN_WARM_WINDOW`). 비우면 순수 0↔1. 파이프라인은 오디오를 조각내 S3에 올리고 `InvokeEndpointAsync` 로 큐에 넣은 뒤 Step Functions 가 1분 간격으로 결과를 확인한다. 참석자 이름은 `CustomAttributes` 의 `context` 로 전달해 고유명사 인식에 활용한다.
 
 주의: SageMaker `ml.g5` 호스트의 NVIDIA 드라이버는 CUDA 11.4 까지만 지원하므로 베이스 이미지는 **cu118 빌드**(`pytorch/pytorch:2.6.0-cuda11.8-cudnn9-runtime`)를 써야 한다. cu12 빌드는 "driver too old" 로 GPU 초기화에 실패해 CPU 로 떨어지고(240초 조각당 ~8분), Dockerfile 이 빌드 시점에 이를 검사한다. 컨테이너가 추론을 직렬화하므로 `maxConcurrentInvocationsPerInstance` 는 1 이고, 실패한 조각은 `checkQwen` 이 최대 3회 다시 큐에 넣는다.
 
 ```bash
-# 메인 스택 배포 후 (dataBucketName 출력값을 cdk.json 컨텍스트에 기록)
-cd packages/infra && npx cdk deploy MinutesQwen   # 이미지 빌드/푸시 포함, 수십 분
-npx cdk deploy Minutes                            # qwenEndpointName 컨텍스트로 파이프라인에 연결
+# 메인 스택 배포 후 (dataBucketName 출력값을 cdk.json 컨텍스트에 기록). Qwen 리전이 다르면 그 리전을 먼저 bootstrap
+cd packages/infra && npx cdk bootstrap aws://<account>/ap-northeast-2
+npm run deploy -- MinutesQwen                     # 이미지 빌드/푸시 포함, 수십 분 (Qwen 리전에 배포됨)
+npm run deploy -- Minutes                         # qwenEndpointName 컨텍스트로 파이프라인에 연결
+# MinutesQwen 은 반드시 `npm run deploy` 로: SageMaker 가 OCI 매니페스트를 거부하므로 BUILDX_NO_DEFAULT_ATTESTATIONS=1 을 붙여
+# Docker v2 매니페스트로 푸시해야 한다 (직접 cdk deploy 하면 "Unsupported manifest media type ...oci.image.manifest" 로 Model 생성 실패)
 # 인스턴스 타입 교체: SageMaker 가 스케일 타겟 등록 상태의 타입 변경을 거부하므로 2단계
 #   npx cdk deploy MinutesQwen -c qwenScaling=false -c qwenInstanceTypes=<기존 목록>   # 오토스케일 타겟만 해제 (타입은 그대로)
 #   npx cdk deploy MinutesQwen                        # (cdk.json qwenInstanceTypes 변경 후) 타입 교체 + 재등록
+#   (두 단계 사이에 녹음 시작·파이프라인 종료가 끼면 warm.ts 가 타겟을 다시 등록해 2단계가 실패한다)
+# 예약 유지 창(qwenWarmWindow) 변경: MinutesQwen(예약 스케일링) 과 Minutes(QWEN_WARM_WINDOW 환경변수) 둘 다 배포
 ```
 
 **(로컬/테스트) OpenAI 호환 HTTP — `QWEN_ASR_URL`**

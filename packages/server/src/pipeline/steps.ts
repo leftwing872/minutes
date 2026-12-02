@@ -4,7 +4,7 @@ import type { Meeting, Turn, Turns } from "@minutes/shared";
 import type { MeetingStore } from "../store/types.js";
 import { keys, putJson, putText, getJson, headObject, getBytes } from "../aws.js";
 import { startTranscribeJob, isTranscribeJobDone, loadTranscribeTurns } from "./transcribe.js";
-import { qwenEnabled, prepareQwen, checkQwen, type QwenChunk } from "./qwen.js";
+import { qwenEnabled, prepareQwen, checkQwen, describeQwenEndpoint, qwenWaitMessage, type QwenChunk } from "./qwen.js";
 import { refineWindow, windowize } from "./refine.js";
 import { summarize, notePreview } from "./summarize.js";
 import { probe, withTempDir } from "../audio.js";
@@ -68,17 +68,27 @@ export async function stepRefinePrepare(store: MeetingStore, id: string): Promis
   }
   log(id, "Qwen3-ASR 정밀 전사 요청");
   const { pending } = await prepareQwen(id, audioKey(m), m.attendees);
-  if (pending) return { pending: true, windows: [] };
+  if (pending) {
+    await store.update(id, { statusMessage: "정밀 전사 요청됨 · GPU 인스턴스 확인 중" });
+    return { pending: true, windows: [] };
+  }
   return stepQwenCheck(store, id);
 }
 
 /** sagemaker 결과 확인. 모두 끝났으면 보정 창 분할까지 수행 */
 export async function stepQwenCheck(store: MeetingStore, id: string): Promise<RefinePrep> {
   const m = await must(store, id);
-  if (!(await checkQwen(id, m.attendees))) return { pending: true, windows: [] };
+  const progress = await checkQwen(id, m.attendees);
+  if (!progress.done) {
+    // 0↔1 오토스케일 엔드포인트라 "인스턴스를 못 잡아 기다리는 중"인지 "처리 중"인지 사용자에게 보여 준다
+    const message = qwenWaitMessage(progress, await describeQwenEndpoint());
+    if (message !== m.statusMessage) await store.update(id, { statusMessage: message });
+    return { pending: true, windows: [] };
+  }
   const turns = (await getJson<Turns>(keys.turns(id)))!;
   const windows = windowize(turns.raw, 7000);
   await putJson(keys.windows(id), windows);
+  await store.update(id, { statusMessage: `정밀 전사 완료 · 보정 창 ${windows.length}개 처리 중` });
   log(id, `Qwen 완료 — 보정 창 ${windows.length}개`);
   return { pending: false, windows: windows.map((_, i) => i) };
 }
