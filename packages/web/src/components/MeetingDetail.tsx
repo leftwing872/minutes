@@ -209,7 +209,7 @@ export const MeetingDetail = memo(function MeetingDetail({ meeting: m, session, 
       <div className="content">
         {m.status !== "DONE" ? (
           <>
-            <Pipeline status={m.status} />
+            <Pipeline status={m.status} message={m.statusMessage} />
             {m.status !== "FAILED" && <p className="muted small">완료되면 자동으로 표시됩니다.</p>}
           </>
         ) : tab === "note" ? (

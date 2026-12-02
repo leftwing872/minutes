@@ -119,7 +119,7 @@ export function MeetingTable({ recent, groups, groupFilter, selectedId, onGroupF
                 </td>
                 <td className="c-group">{groupName(m.groupId) ? <span className="mi-group">📁 {groupName(m.groupId)}</span> : <span className="muted">—</span>}</td>
                 <td className="c-dur">{fmtDuration(m.durationSec)}</td>
-                <td className="c-status"><Badge status={m.status} /></td>
+                <td className="c-status"><Badge status={m.status} detail={m.statusMessage} /></td>
                 <td className="c-owner muted">{m.ownerName}</td>
               </tr>
             );

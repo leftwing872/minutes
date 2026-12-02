@@ -7,7 +7,7 @@ const STEPS = [
   { key: "note", label: "보정·노트 작성", statuses: ["SUMMARIZING"], hint: "두 전사문을 대조해 보정하고 미팅노트를 작성하고 있습니다." },
 ];
 
-export function Pipeline({ status }: { status: MeetingStatus }) {
+export function Pipeline({ status, message }: { status: MeetingStatus; message?: string | null }) {
   if (status === "DONE") return null;
   const failed = status === "FAILED";
   const idx = failed ? -1 : STEPS.findIndex((s) => s.statuses.includes(status));
@@ -25,6 +25,7 @@ export function Pipeline({ status }: { status: MeetingStatus }) {
         })}
       </div>
       <p className="pipe-hint muted small">{failed ? "처리가 중단되었습니다." : STEPS[idx]?.hint}</p>
+      {!failed && message && <p className="pipe-detail small">{message}</p>}
     </div>
   );
 }

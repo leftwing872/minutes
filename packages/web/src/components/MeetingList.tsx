@@ -45,7 +45,7 @@ export function MeetingList({ meetings, groups, groupFilter, selectedId, query, 
                 <div className="mi-top">
                   <span className="mi-time">{fmtTime(m.startUtc)}</span>
                   {m.durationSec ? <span className="mi-dur">{fmtDuration(m.durationSec)}</span> : null}
-                  {m.status !== "DONE" && <Badge status={m.status} />}
+                  {m.status !== "DONE" && <Badge status={m.status} detail={m.statusMessage} />}
                   {!groupFilter && groupName(m.groupId) && <span className="mi-group" title="그룹">📁 {groupName(m.groupId)}</span>}
                 </div>
                 <div className="mi-title">
